@@ -6541,7 +6541,90 @@ function fromLog(events, cut) {
   if (!Array.isArray(events) || !Number.isSafeInteger(cut) || cut <= 0 || cut >= events.length) return null;
   return inspectOwn(events, cut);
 }
-function createSideReader(ctx) {
+async function readOwn(cut, read) {
+  if (!Number.isSafeInteger(cut) || cut <= 0) return null;
+  for (let offset = cut; ; offset += 64) {
+    const events = await read(offset, 64);
+    if (offset === cut) {
+      const result = inspectOwn(events, cut, 0);
+      if (!result || result.used) return result;
+    } else if (events.some(isSideUsageEvent)) return { cut, used: true };
+    if (events.length < 64) return { cut, used: false };
+  }
+}
+var LARGE_SIDE_BYTES = 1024 * 1024;
+var SHARED_LOG_BYTES = 96 * 1024 * 1024;
+function canShare(entry) {
+  return entry?.revision && entry.snapshot?.formatStatus === "current" && entry.snapshot.location?.kind === "jsonl";
+}
+function createSideMetadata(ctx) {
+  let selected = /* @__PURE__ */ new Map();
+  let source, preparation;
+  function select(entries, hidden) {
+    if (typeof ctx.sessionQuery?.observeSession !== "function") return;
+    const live = ctx.get("sessions");
+    let newest, previous2;
+    for (const entry of entries.values()) {
+      if (entry.header?.origin !== "side" || !canShare(entry) || (entry.sizeBytes ?? Infinity) < LARGE_SIDE_BYTES || !entries.has(entry.header.parentSession) || hidden?.has(entry.id) || hidden?.has(entry.header.parentSession) || live?.get?.(entry.id)) continue;
+      if (!newest || entry.header.createdAt > newest.header.createdAt) {
+        previous2 = newest;
+        newest = entry;
+      } else if (!previous2 || entry.header.createdAt > previous2.header.createdAt) previous2 = entry;
+    }
+    const next = /* @__PURE__ */ new Map();
+    let bytes = 0;
+    for (const side of [newest, previous2]) {
+      if (!side) break;
+      for (const entry of [side, entries.get(side.header.parentSession)]) {
+        if (!canShare(entry) || next.has(entry.id)) continue;
+        const size = entry.sizeBytes ?? Infinity;
+        if (side === previous2 && bytes + size > SHARED_LOG_BYTES) break;
+        bytes += size;
+        const old = selected.get(entry.id);
+        next.set(entry.id, old?.revision === entry.revision ? old : { revision: entry.revision });
+      }
+    }
+    selected = next;
+    const parent = entries.get(newest?.header.parentSession);
+    source = Number.isFinite(newest?.sizeBytes) && canShare(parent) && parent.sizeBytes >= LARGE_SIDE_BYTES && newest.sizeBytes + parent.sizeBytes <= SHARED_LOG_BYTES ? { child: newest.id, id: parent.id, revision: parent.revision } : null;
+  }
+  async function inspect(id, revision, signal) {
+    const options = { projectionMode: "all" };
+    if (signal) options.signal = signal;
+    const observation = await ctx.sessionQuery.observeSession(id, options);
+    try {
+      if (observation.source !== "prepared" || observation.revision !== revision) return null;
+      const { data, header, inheritedEventCount, persistedEventCount } = observation;
+      const side = header.origin === "side" && typeof data.readEvents === "function" ? await readOwn(inheritedEventCount, (offset, length) => data.readEvents(offset, Math.min(offset + length, persistedEventCount ?? observation.cursor + 1))) : null;
+      const snap = observation.projections;
+      const title = snap?.meta?.title?.error ? void 0 : snap?.values?.title;
+      return { side, title };
+    } finally {
+      observation[Symbol.dispose]();
+    }
+  }
+  function get(id, revision, signal) {
+    const entry = selected.get(id);
+    if (!entry || entry.revision !== revision || ctx.get("sessions")?.get?.(id)) return null;
+    return entry.read ??= inspect(id, revision, signal).catch(() => {
+      delete entry.read;
+      return null;
+    });
+  }
+  function prepareSource(lineage) {
+    if (preparation || !source || lineage[source.child]?.empty !== false) return;
+    const { id, revision } = source;
+    if (selected.get(id)?.read || ctx.get("sessions")?.get?.(id)) return;
+    preparation = new AbortController();
+    setImmediate(() => {
+      if (!preparation.signal.aborted && source?.id === id && source.revision === revision) {
+        get(id, revision, preparation.signal);
+      }
+    });
+  }
+  return { select, get, prepareSource, dispose: () => preparation?.abort() };
+}
+function createSideReader(ctx, metadata) {
   const cache = /* @__PURE__ */ new Map();
   async function cold(id) {
     const service = ctx.sessionPersistence;
@@ -6551,16 +6634,7 @@ function createSideReader(ctx) {
     }
     const handle = await service.open(id, "read");
     try {
-      const cut = handle.inheritedEventCount;
-      if (!Number.isSafeInteger(cut) || cut <= 0) return null;
-      for (let offset = cut; ; offset += 64) {
-        const events = normalizeReadResult(await handle.read(offset, 64));
-        if (offset === cut) {
-          const result = inspectOwn(events, cut, 0);
-          if (!result || result.used) return result;
-        } else if (events.some(isSideUsageEvent)) return { cut, used: true };
-        if (events.length < 64) return { cut, used: false };
-      }
+      return await readOwn(handle.inheritedEventCount, async (offset, length) => normalizeReadResult(await handle.read(offset, length)));
     } finally {
       await handle.close();
     }
@@ -6568,10 +6642,14 @@ function createSideReader(ctx) {
   return async (id, entry) => {
     try {
       const live = ctx.get("sessions")?.get?.(id);
+      if (live?.readEvents) return await readOwn(
+        live.inheritedEventCount,
+        (offset, length) => live.readEvents(offset, offset + length)
+      );
       if (live?.snapshotEvents) return fromLog(live.snapshotEvents(), live.inheritedEventCount);
       const revision = entry?.revision;
       if (revision && cache.get(id)?.revision === revision) return cache.get(id).result;
-      const result = await cold(id);
+      const result = (await metadata?.get(id, revision))?.side ?? await cold(id);
       if (result && revision) {
         if (cache.size >= 2048) cache.delete(cache.keys().next().value);
         cache.set(id, { revision, result });
@@ -7283,7 +7361,7 @@ function applyCoordination(ctx) {
 }
 
 // src/manager/index.js
-var BUILD_STAMP = true ? "2.3.2+4c1b842a" : "dev";
+var BUILD_STAMP = true ? "2.3.4+7c148c2e" : "dev";
 var inject = ["webServer", "workspaceRegistry", "sessionPersistence", "sessionQuery", "storageDomain"];
 var MAX_TITLE = 80;
 var STATE_DIR = process.env.DSH_SESSIONS_MANAGER_STAR_DIR || join16(homedir10(), ".dsh", "sessions-manager");
@@ -7381,7 +7459,8 @@ function apply(ctx) {
   const persistence = createPersistenceAdapter(sp);
   const capabilities = detectCapabilities({ persistence: sp, workspaceRegistry: w });
   const sq = ctx.sessionQuery;
-  const readSide = createSideReader(ctx);
+  const sideMetadata = createSideMetadata(ctx);
+  const readSide = createSideReader(ctx, sideMetadata);
   const dom = () => ctx.storageDomain.get("workspace");
   const authorityTitleCache = /* @__PURE__ */ new Map();
   const metaCache = createSessionMetaCache();
@@ -7667,8 +7746,13 @@ function apply(ctx) {
         const batch = [...warmQueue.entries()].slice(0, WARM_CHUNK);
         for (const [id] of batch) warmQueue.delete(id);
         try {
-          const ids = batch.map(([id]) => id);
-          const resultById = await projectTitlesStatus(ids);
+          const titles = await Promise.all(batch.map(([id, desc]) => sideMetadata.get(id, desc.stat?.revision)));
+          const missing = batch.filter((_, i) => titles[i]?.title === void 0).map(([id]) => id);
+          const resultById = await projectTitlesStatus(missing);
+          for (const [i, metadata] of titles.entries()) {
+            if (metadata?.title === void 0) continue;
+            resultById.set(batch[i][0], { resolved: true, snapshot: { title: { title: metadata.title } } });
+          }
           if (disposed) break;
           const decoded = /* @__PURE__ */ new Map();
           const statsById = /* @__PURE__ */ new Map();
@@ -9045,6 +9129,7 @@ function apply(ctx) {
     if (ids.length) {
       const usage = await collectUsage(entries);
       const entryById = new Map(entries.map((entry) => [entry.id, entry]));
+      sideMetadata.select(entryById, /* @__PURE__ */ new Set([...w?.archivedSessionIds ?? [], ...store.items.map((item) => item.sessionId)]));
       const statsById = new Map(ids.map((id) => [
         id,
         usage.statsById && usage.statsById.get(id) || { mtimeMs: usage.mtimeById.get(id), size: usage.sizeById.get(id) }
@@ -9193,6 +9278,7 @@ function apply(ctx) {
       if (noticeRows.length) payload.moveNotices = noticeRows;
     } catch (e) {
     }
+    if (!disposed) sideMetadata.prepareSource(lineage);
     return payload;
   }
   const emptyScanCache = /* @__PURE__ */ new Map();
@@ -9700,7 +9786,9 @@ function apply(ctx) {
       if (!sides.length) return result2;
       const session = live?.get?.(sid);
       let grouped2;
-      if (session?.snapshotEvents) {
+      if (session?.readEvents) {
+        grouped2 = await readSideAnchors(sides, (offset, length) => session.readEvents(offset, offset + length));
+      } else if (session?.snapshotEvents) {
         const events = session.snapshotEvents();
         grouped2 = await readSideAnchors(sides, (offset, length) => events.slice(offset, offset + length));
       } else if (persistence.kind === "session-handle") {
@@ -11396,6 +11484,7 @@ function apply(ctx) {
     }));
     return () => {
       disposed = true;
+      sideMetadata.dispose();
       clearTimeout(warmRetryTimer);
       clearTimeout(warmKickTimer);
       clearTimeout(refineKickTimer);
@@ -17228,8 +17317,8 @@ async function installDownloadedTarball(tgzPath, expectedVersion, profileEnv, op
 
 // src/updater/host.js
 var updaterServices = ["webServer"];
-var BUILD_STAMP2 = true ? "2.3.2+4c1b842a" : "dev";
-var PLUGIN_VERSION = true ? "2.3.2" : null;
+var BUILD_STAMP2 = true ? "2.3.4+7c148c2e" : "dev";
+var PLUGIN_VERSION = true ? "2.3.4" : null;
 function resolveCurrentVersion(override) {
   if (typeof override === "string" && override.trim()) {
     return normalizeVersion(override) || override.trim();
