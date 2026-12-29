@@ -1,0 +1,69 @@
+{
+  "name": "stop-that-shit-dsh",
+  "version": "0.3.1-hub.2",
+  "license": "MIT",
+  "description": "Stop That Shit for DeepSeek Harness Desktop and Web with Guard, both skills and /sts queries.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MindCastlePlayground/dsh-stop-that-shit.git"
+  },
+  "homepage": "https://github.com/MindCastlePlayground/dsh-stop-that-shit#readme",
+  "scripts": {
+    "test": "node --test test/plugin.test.mjs"
+  },
+  "main": "index.cjs",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "cordis.patch.yml"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "cordis.patch.yml",
+    "dsh/lib/bridge.cjs",
+    "src/adapters/dsh-hooks.cjs",
+    "src/adapters/dsh-lifecycle.cjs",
+    "src/adapters/dsh-tool-classifier.cjs",
+    "src/adapters/lifecycle-fields.cjs",
+    "src/approval-record.cjs",
+    "src/approval-reply.cjs",
+    "src/contract-transition.cjs",
+    "src/contracts.cjs",
+    "src/control-format.cjs",
+    "src/control-protocol.cjs",
+    "src/controller.cjs",
+    "src/decision.cjs",
+    "src/delegation-state.cjs",
+    "src/hash-intent.cjs",
+    "src/legacy-tool-names.cjs",
+    "src/manifest-dependencies.cjs",
+    "src/runtime-annotations.cjs",
+    "src/runtime-audit.cjs",
+    "src/runtime-storage.cjs",
+    "src/scoped-state.cjs",
+    "src/shell-analysis.cjs",
+    "src/state-schema.cjs",
+    "src/state.cjs",
+    "src/task-intent.cjs",
+    "src/task-switch.cjs",
+    "src/tool-facts.cjs",
+    "index.cjs",
+    "README.md",
+    "locale/zh.json",
+    "locale/en.json",
+    "icon.svg",
+    "skills/stss/SKILL.md",
+    "skills/stss/references/examples.md",
+    "skills/stop-that-shit/SKILL.md"
+  ],
+  "exports": {
+    ".": "./index.cjs",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  }
+}

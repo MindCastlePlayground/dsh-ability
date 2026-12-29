@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Stop That Shit",
+    "description": "默认只观察。在消息开头输入 $stop-that-shit review 拦截已识别的写入，或用 change 指定修改范围。发送 /sts 查看当前状态。包含 stop-that-shit 和 stss 两份技能。"
+  }
+}

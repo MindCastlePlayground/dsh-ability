@@ -1,0 +1,35 @@
+{
+  "name": "dsh-acp-bridge",
+  "version": "0.10.0",
+  "description": "在 DeepSeek Harness 对话中配置并使用本机 ACP 后端",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.mjs",
+    "./preset": "./preset.mjs",
+    "./client": "./client.mjs"
+  },
+  "files": [
+    "*.mjs",
+    "cordis.patch.yml"
+  ],
+  "dependencies": {
+    "@aaa/runtime": "0.4.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  },
+  "bundledDependencies": [
+    "@aaa/runtime"
+  ]
+}

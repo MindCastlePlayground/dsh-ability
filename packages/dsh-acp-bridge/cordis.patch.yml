@@ -1,0 +1,52 @@
+[
+  {
+    "insert": [
+      {
+        "id": "acp-bridge",
+        "name": "dsh-acp-bridge",
+        "config": {}
+      },
+      {
+        "id": "preset-acp-bridge",
+        "name": "@deepseek-ai/dsh-agent-preset",
+        "config": {
+          "id": "acp-bridge",
+          "name": "ACP Agent",
+          "description": "使用已配置的 ACP Agent 处理此会话。",
+          "order": 6,
+          "plugins": [
+            {
+              "id": "persona",
+              "name": "@deepseek-ai/dsh-persona",
+              "config": {
+                "prefix": "The selected ACP agent runs this conversation.",
+                "complete": true,
+                "includeRuntimeContext": false
+              }
+            },
+            {
+              "id": "acp-bridge-route",
+              "name": "dsh-acp-bridge/preset",
+              "config": {
+                "model": "aaa"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "acp-bridge-subagent",
+        "name": "@deepseek-ai/dsh-tool-subagent",
+        "config": {
+          "provider": "spawn",
+          "toolName": "subagent_external",
+          "agentPreset": "acp-bridge",
+          "agentOptions": {
+            "provider": "acp-bridge",
+            "model": "aaa"
+          }
+        }
+      }
+    ]
+  }
+]

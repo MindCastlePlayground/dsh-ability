@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Stop That Shit",
+    "description": "Start a message with $stop-that-shit review to block known writes, or change to allow edits within scope. Use /sts for status. Includes the stop-that-shit and stss skills. Until you choose a mode, Guard only observes."
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "name": "dsh-longturn",
+  "version": "0.15.0-hub.2",
+  "description": "LongTurn keeps DSH tasks in one turn with live steering, tool verification, independent reviews and resumable monitoring.",
+  "license": "MIT",
+  "author": "DSH Persistent Mode Contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MindCastlePlayground/dsh-persistent-mode.git"
+  },
+  "homepage": "https://github.com/MindCastlePlayground/dsh-persistent-mode#readme",
+  "bugs": "https://github.com/MindCastlePlayground/dsh-persistent-mode/issues",
+  "private": true,
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "persistent-mode",
+    "goal-directed",
+    "autonomous-agent",
+    "agentic-workflow",
+    "cordis"
+  ],
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.en.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-model-selection"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1"
+  }
+}

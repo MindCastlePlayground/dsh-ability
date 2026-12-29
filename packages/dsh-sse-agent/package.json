@@ -1,0 +1,35 @@
+{
+  "name": "dsh-sse-agent",
+  "version": "0.5.1",
+  "description": "Connect streaming agents to DeepSeek Harness conversations and tools.",
+  "repository": { "type": "git", "url": "git+https://github.com/MindCastlePlayground/dsh-sse-agent.git" },
+  "homepage": "https://github.com/MindCastlePlayground/dsh-sse-agent#readme",
+  "bugs": "https://github.com/MindCastlePlayground/dsh-sse-agent/issues",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "bin": { "dsh-sse-check": "./checks/agent.mjs" },
+  "engines": { "node": ">=22", "dsh": ">=0.2.0-0 <0.5.0-0" },
+  "exports": {
+    ".": "./index.js",
+    "./preset": "./preset.js",
+    "./sdk": { "types": "./lib/sdk.d.ts", "default": "./lib/sdk.js" },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./preset/locale/*.json": "./locale/*.json",
+    "./preset/icon": "./icon.svg"
+  },
+  "files": ["index.js", "preset.js", "lib", "cordis.patch.yml", "locale", "icon.svg", "examples", "docs", "checks", "skills"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  },
+  "scripts": {
+    "test": "node --test --test-isolation=none test/*.test.js",
+    "test:agent": "node checks/agent.mjs",
+    "pack:skill": "npm pack --silent && python -B scripts/package_skill.py",
+    "pack:win": "npm pack --silent && python -B scripts/package_skill.py --windows-x64",
+    "test:host": "node test/host.mjs",
+    "test:baselines": "node test/baselines.mjs"
+  }
+}
