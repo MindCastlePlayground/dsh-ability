@@ -22,6 +22,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { dshLifecycle } = require('../../src/adapters/dsh-lifecycle.cjs');
+const longTurn = require('./longturn.cjs');
 
 const {
   applyDshDecision,
@@ -31,16 +32,13 @@ const {
 
 /** Source tag carried by every message this bridge folds into a decision. */
 const SOURCE = { kind: 'stop-that-shit' };
-const LONGTURN_CONTROLS = new Set([
-  'longturn_clock', 'longturn_checkpoint', 'longturn_wait', 'longturn_watch_file', 'longturn_finish'
-]);
 
 function plugin(ctx, config = {}) {
   const dataDir = typeof config.dataDir === 'string' && config.dataDir.trim()
     ? config.dataDir.trim()
     : path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'stop-that-shit');
 
-  const options = { dataDir };
+  const options = { dataDir, isHostControl: longTurn.attach(ctx, dataDir) };
 
   function rootSession(agent) {
     try {
@@ -90,11 +88,6 @@ function plugin(ctx, config = {}) {
 
   function dispatch(point, native, context) {
     const payload = fromNativeEvent(point, native, context);
-    if (payload && point === 'tools/pre-execute' && LONGTURN_CONTROLS.has(native.name)
-        && native.agent?.session?.id === context.rootSessionId
-        && ctx.bail?.('longturn/active', context.rootSessionId) === true) {
-      payload.longTurnControl = true;
-    }
     return payload ? handleDshHook(point, payload, options) : null;
   }
 

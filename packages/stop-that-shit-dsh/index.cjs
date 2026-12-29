@@ -6,8 +6,7 @@ const { join, dirname } = require('node:path')
 const bridge = require('./dsh/lib/bridge.cjs')
 const { handleDshHook } = require('./src/adapters/dsh-hooks.cjs')
 const { DEFAULT_AGENT_LIMIT } = require('./src/contracts.cjs')
-const { runtimeCommand, runtimeResultText, contractContext } = require('./src/control-format.cjs')
-const scopedState = require('./src/scoped-state.cjs')
+const { runtimeCommand, runtimeResultText } = require('./src/control-format.cjs')
 const { readRuntime } = require('./src/runtime-audit.cjs')
 const { recordAnnotation } = require('./src/runtime-annotations.cjs')
 
@@ -36,25 +35,6 @@ function eventCommand(command, options) {
 function apply(ctx, config = {}) {
   const dataDir = config.dataDir?.trim() || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'stop-that-shit')
   bridge.apply(ctx, { dataDir })
-  // Recovery rounds can start without a fresh user message. Resolve the
-  // scope at assembly time, without turning persistence into a saved grant.
-  ctx.inject(['systemPrompt'], scope => {
-    scope.systemPrompt.context({
-      name: 'stop-that-shit:longturn', order: 710, required: true, interpolate: false,
-      text({ session }) {
-        if (!session?.id || ctx.bail?.('longturn/active', session.id) !== true) return ''
-        const state = scopedState.read({ sessionId: session.id }, { dataDir })
-        if (state.contract.level === 'off') return ''
-        const next = state.contract.intent === 'stage'
-          ? 'Complete the authorized stage and preserve the user’s approval checkpoint.'
-          : ['review', 'answer', 'monitor'].includes(state.contract.mode)
-          ? 'Complete the requested investigation, answer, plan or monitoring within this boundary. A repair is not required for completion.'
-          : 'Default to autonomous completion within the requested scope. Continue through necessary implementation, verification and recoverable failures. Do not ask again for work already authorized.'
-        return 'LongTurn scope: ' + next + '\n' +
-          contractContext(state.contract, state.delegation, 'active', state.directiveWarning, state.storageError)
-      },
-    })
-  })
   ctx.inject(['skills'], scope => {
     for (const name of ['stop-that-shit', 'stss']) scope.skills.register(bundledSkill(name))
   })

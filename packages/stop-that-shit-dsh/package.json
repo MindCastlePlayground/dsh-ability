@@ -1,6 +1,6 @@
 {
   "name": "stop-that-shit-dsh",
-  "version": "0.3.1-hub.2",
+  "version": "0.3.1-hub.3",
   "license": "MIT",
   "description": "Stop That Shit for DeepSeek Harness Desktop and Web with Guard, both skills and /sts queries.",
   "repository": {
@@ -25,6 +25,7 @@
     "LICENSE",
     "cordis.patch.yml",
     "dsh/lib/bridge.cjs",
+    "dsh/lib/longturn.cjs",
     "src/adapters/dsh-hooks.cjs",
     "src/adapters/dsh-lifecycle.cjs",
     "src/adapters/dsh-tool-classifier.cjs",

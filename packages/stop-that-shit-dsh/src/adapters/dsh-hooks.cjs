@@ -295,9 +295,7 @@ function beforeToolAction(payload) {
   const toolCwd = cwd && isShellTool(name) && typeof input?.workdir === 'string'
     ? pathApi.resolve(cwd, input.workdir)
     : cwd;
-  const analysis = payload.longTurnControl
-    ? { mutability: 'control', hashIntent: false, dependencyIntent: false, affectedPaths: [] }
-    : analyzeDshTool(name, input, toolCwd);
+  const analysis = analyzeDshTool(name, input, toolCwd);
   const id = toolCallId(payload);
   if (analysis.mutability === 'delegate' && !id) return null;
 
@@ -444,6 +442,10 @@ function handleDshHook(hookPoint, payload, options = {}) {
   }
   const event = toControlEvent(hookPoint, payload);
   if (!event) return null;
+  if (event.kind === 'action.before' && payload.sourceSessionId === event.sessionId
+      && options.isHostControl?.(event.action.name, event.sessionId)) {
+    event.action.mutability = 'control';
+  }
   const result = handleControlEvent(event, options);
   return fromControlResult(hookPoint, result);
 }
