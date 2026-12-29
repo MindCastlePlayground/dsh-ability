@@ -1,0 +1,365 @@
+{
+  "format": 1,
+  "title": {
+    "zh": "MindCastle 插件集",
+    "en": "MindCastle Plugins"
+  },
+  "description": {
+    "zh": "在 DeepSeek Harness 中管理会话、自定义界面、执行长任务和接入外部 Agent。",
+    "en": "Manage sessions, customize the interface, run long tasks and connect agents in DeepSeek Harness."
+  },
+  "metadata": {
+    "categories": {
+      "chat": {
+        "title": {
+          "zh": "会话与界面",
+          "en": "Sessions & UI"
+        }
+      },
+      "tasks": {
+        "title": {
+          "zh": "任务执行",
+          "en": "Tasks"
+        }
+      },
+      "agents": {
+        "title": {
+          "zh": "Agent 接入",
+          "en": "Agent integration"
+        }
+      }
+    },
+    "labels": {
+      "search": {
+        "title": {
+          "zh": "搜索",
+          "en": "Search"
+        }
+      },
+      "appearance": {
+        "title": {
+          "zh": "外观",
+          "en": "Appearance"
+        }
+      },
+      "tools": {
+        "title": {
+          "zh": "工具调用",
+          "en": "Tools"
+        }
+      },
+      "automation": {
+        "title": {
+          "zh": "自动化",
+          "en": "Automation"
+        }
+      },
+      "review": {
+        "title": {
+          "zh": "审查",
+          "en": "Review"
+        }
+      },
+      "local": {
+        "title": {
+          "zh": "本地程序",
+          "en": "Local apps"
+        }
+      },
+      "streaming": {
+        "title": {
+          "zh": "流式接口",
+          "en": "Streaming"
+        }
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-session-workbench",
+      "title": {
+        "zh": "会话工作台",
+        "en": "Session Workbench"
+      },
+      "description": {
+        "zh": "全文搜索历史对话，按项目管理会话，让多个 Agent 交接任务。",
+        "en": "Search past conversations, organize sessions by project and hand work off between agents."
+      },
+      "icon": "https://raw.githubusercontent.com/MindCastlePlayground/dsh-plugins/94be8aed54e605a36effdeba38f919f6cd7569eb/packages/dsh-session-workbench/assets/icon.png",
+      "author": "MindCastlePlayground",
+      "homepage": "https://github.com/MindCastlePlayground/dsh-session-workbench/releases/tag/v2.3.2",
+      "repository": {
+        "url": "https://github.com/MindCastlePlayground/dsh-session-workbench"
+      },
+      "metadata": {
+        "category": "chat",
+        "labels": [
+          "search",
+          "tools"
+        ],
+        "keywords": [
+          "会话管理",
+          "全文检索",
+          "历史记录",
+          "迁移",
+          "侧聊",
+          "项目",
+          "workbench",
+          "session-manager",
+          "chat-search"
+        ]
+      },
+      "versions": [
+        {
+          "version": "2.3.2",
+          "publishTimestamp": 1798507016,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "commit": "94be8aed54e605a36effdeba38f919f6cd7569eb",
+            "path": "packages/dsh-session-workbench"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "dsh-inkmotion",
+      "title": "InkMotion",
+      "description": {
+        "zh": "切换六套启动画面和会话动效，使用 Inkline Duo 彩色等宽字体。",
+        "en": "Choose from six startup and chat animations and use the Inkline Duo color monospace font."
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSIjMTAxMDEyIiBzdHlsZT0iY29sb3Itc2NoZW1lOmxpZ2h0IGRhcms7ZmlsbDpsaWdodC1kYXJrKCMxMDEwMTIsI2Y2ZjZmNikiPgogIDx0aXRsZT5JbmtNb3Rpb248L3RpdGxlPgogIDxwYXRoIGQ9Ik00IDVIMTBWMTdINFpNMTIgNUgxOUwyMyAxNUwyNyA1SDM0VjE3SDEyWiIvPgogIDxwYXRoIGQ9Ik0yIDE5SDhWMzFIMlpNMTAgMTlIMTZWMzFIMTBaTTE3LjggMTlIMjQuMkwyMi4yIDI1SDE5LjhaTTI2IDE5SDMyVjMxSDI2WiIvPgo8L3N2Zz4K",
+      "author": "MindCastlePlayground",
+      "homepage": "https://github.com/MindCastlePlayground/dsh-ink-motion/releases/tag/v0.5.0",
+      "repository": {
+        "url": "https://github.com/MindCastlePlayground/dsh-ink-motion"
+      },
+      "metadata": {
+        "category": "chat",
+        "labels": [
+          "appearance"
+        ],
+        "keywords": [
+          "动效",
+          "动画",
+          "加载",
+          "开屏",
+          "字体",
+          "主题",
+          "Inkline",
+          "Duo",
+          "dsh-display",
+          "dsh-ink-motion",
+          "motion",
+          "font"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.5.0",
+          "publishTimestamp": 1798513983,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "commit": "94be8aed54e605a36effdeba38f919f6cd7569eb",
+            "path": "packages/dsh-inkmotion"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "dsh-longturn",
+      "title": {
+        "zh": "续航 · LongTurn",
+        "en": "LongTurn"
+      },
+      "description": {
+        "zh": "在同一轮持续执行长任务，支持中途插话、独立复核和恢复监控。",
+        "en": "Keep long tasks in one turn with live steering, independent reviews and resumable monitoring."
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsbGVkYnk9InBtLWljb24tdGl0bGUgcG0taWNvbi1kZXNjIj4NCiAgPHRpdGxlIGlkPSJwbS1pY29uLXRpdGxlIj5QZXJzaXN0ZW50IG1vZGU8L3RpdGxlPg0KICA8ZGVzYyBpZD0icG0taWNvbi1kZXNjIj5BbiBpbmZpbml0eSBzeW1ib2wgZHJhd24gd2l0aCBhIGN5YW4tdG8tYmx1ZSBncmFkaWVudCBsaW5lIG9uIGEgZGFyayByb3VuZGVkIHNxdWFyZS48L2Rlc2M+DQogIDxkZWZzPg0KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0icG0tYmciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4NCiAgICAgIDxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzBCMTMyNCIvPg0KICAgICAgPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMTExQzM2Ii8+DQogICAgPC9saW5lYXJHcmFkaWVudD4NCiAgICA8cmFkaWFsR3JhZGllbnQgaWQ9InBtLWdsb3ciIGN4PSI1MCUiIGN5PSI0NiUiIHI9IjU4JSI+DQogICAgICA8c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiMxRTNBOEEiIHN0b3Atb3BhY2l0eT0iMC41NSIvPg0KICAgICAgPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMUUzQThBIiBzdG9wLW9wYWNpdHk9IjAiLz4NCiAgICA8L3JhZGlhbEdyYWRpZW50Pg0KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0icG0tc3Ryb2tlIiB4MT0iMjgiIHkxPSIxMjgiIHgyPSIyMjgiIHkyPSIxMjgiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4NCiAgICAgIDxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzY3RThGOSIvPg0KICAgICAgPHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMzOEJERjgiLz4NCiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzNCODJGNiIvPg0KICAgIDwvbGluZWFyR3JhZGllbnQ+DQogIDwvZGVmcz4NCiAgPHJlY3Qgd2lkdGg9IjI1NiIgaGVpZ2h0PSIyNTYiIHJ4PSI1NiIgZmlsbD0idXJsKCNwbS1iZykiLz4NCiAgPHJlY3Qgd2lkdGg9IjI1NiIgaGVpZ2h0PSIyNTYiIHJ4PSI1NiIgZmlsbD0idXJsKCNwbS1nbG93KSIvPg0KICA8cmVjdCB4PSIxLjUiIHk9IjEuNSIgd2lkdGg9IjI1MyIgaGVpZ2h0PSIyNTMiIHJ4PSI1NC41IiBmaWxsPSJub25lIiBzdHJva2U9IiNGRkZGRkYiIHN0cm9rZS1vcGFjaXR5PSIwLjA4IiBzdHJva2Utd2lkdGg9IjMiLz4NCiAgPHBhdGggZD0iTTEyOCAxMjggQyAxMDAgODIgNDAgODAgNDAgMTI4IEMgNDAgMTc2IDEwMCAxNzQgMTI4IDEyOCBDIDE1NiA4MiAyMTYgODAgMjE2IDEyOCBDIDIxNiAxNzYgMTU2IDE3NCAxMjggMTI4IiBmaWxsPSJub25lIiBzdHJva2U9InVybCgjcG0tc3Ryb2tlKSIgc3Ryb2tlLXdpZHRoPSIyMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+DQo8L3N2Zz4NCg==",
+      "author": "DSH Persistent Mode Contributors",
+      "homepage": "https://github.com/MindCastlePlayground/dsh-long-turn/releases/tag/v0.15.0-hub.2",
+      "repository": {
+        "url": "https://github.com/MindCastlePlayground/dsh-long-turn"
+      },
+      "metadata": {
+        "category": "tasks",
+        "labels": [
+          "automation",
+          "review"
+        ],
+        "keywords": [
+          "长任务",
+          "持续模式",
+          "插话",
+          "监控",
+          "工具核验",
+          "dsh-persistent-mode",
+          "dsh-long-turn",
+          "goal",
+          "monitoring"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.15.0-hub.2",
+          "publishTimestamp": 1798506714,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "commit": "94be8aed54e605a36effdeba38f919f6cd7569eb",
+            "path": "packages/dsh-longturn"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "stop-that-shit-dsh",
+      "title": "Stop That Shit",
+      "description": {
+        "zh": "用 Guard 限制任务可写入的文件，通过 /sts 查看规则和拦截原因。",
+        "en": "Limit which files a task may change with Guard and inspect rules and blocked actions with /sts."
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIiByb2xlPSJpbWciIGFyaWEtbGFiZWxsZWRieT0idGl0bGUgZGVzYyI+CiAgPHRpdGxlIGlkPSJ0aXRsZSI+U3RvcCBUaGF0IFNoaXQgaWNvbjwvdGl0bGU+CiAgPGRlc2MgaWQ9ImRlc2MiPkEgcmVkIHNxdWFyZSBhdWRpdCBzdGFtcCBjb250YWluaW5nIHRoZSB3b3JkIFNUT1AuPC9kZXNjPgogIDxnIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0U1MkIyQiIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgdHJhbnNmb3JtPSJyb3RhdGUoLTIgMjU2IDI1NikiPgogICAgPHJlY3QgeD0iMzQiIHk9IjEwNCIgd2lkdGg9IjQ0NCIgaGVpZ2h0PSIzMDQiIHJ4PSIyMiIgc3Ryb2tlLXdpZHRoPSIyOCIvPgogICAgPHJlY3QgeD0iNTgiIHk9IjEyOCIgd2lkdGg9IjM5NiIgaGVpZ2h0PSIyNTYiIHJ4PSI4IiBzdHJva2Utd2lkdGg9IjciIG9wYWNpdHk9IjAuOSIvPgogIDwvZz4KICA8dGV4dCB4PSIyNTYiIHk9IjMyMCIgZmlsbD0iI0U1MkIyQiIgZm9udC1mYW1pbHk9IkltcGFjdCwgSGFldHRlbnNjaHdlaWxlciwgJ0FyaWFsIE5hcnJvdyBCb2xkJywgc2Fucy1zZXJpZiIgZm9udC1zaXplPSIxNjIiIGZvbnQtd2VpZ2h0PSI5MDAiIGxldHRlci1zcGFjaW5nPSIxIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiB0cmFuc2Zvcm09InJvdGF0ZSgtMiAyNTYgMjU2KSI+U1RPUDwvdGV4dD4KPC9zdmc+Cg==",
+      "author": "MindCastlePlayground",
+      "homepage": "https://github.com/MindCastlePlayground/dsh-stop-that-shit/releases/tag/v0.3.1-hub.2",
+      "repository": {
+        "url": "https://github.com/MindCastlePlayground/dsh-stop-that-shit"
+      },
+      "metadata": {
+        "category": "tasks",
+        "labels": [
+          "review",
+          "tools"
+        ],
+        "keywords": [
+          "Guard",
+          "sts",
+          "stss",
+          "权限",
+          "只读",
+          "写入范围",
+          "审查",
+          "拦截",
+          "dsh-stop-that-shit",
+          "read-only"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.3.1-hub.2",
+          "publishTimestamp": 1798506707,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "commit": "94be8aed54e605a36effdeba38f919f6cd7569eb",
+            "path": "packages/stop-that-shit-dsh"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "dsh-sse-agent",
+      "title": "SSE Agent",
+      "description": {
+        "zh": "将流式 Agent 接入 DSH 的会话、模式菜单、模型选择和工具调用。",
+        "en": "Connect streaming agents to DSH conversations, modes, model selection and tools."
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cGF0aCBkPSJNNyAxMmE1IDUgMCAwIDEgNS01aDEyYTUgNSAwIDAgMSA1IDV2OWE1IDUgMCAwIDEtNSA1aC03bC02LjUgNHYtNC4zQTUgNSAwIDAgMSA3IDIxWiIgZmlsbD0iIzM4N0JDRSIvPgogIDxwYXRoIGQ9Ik0xMSAxN2gzbDItNSA0IDEwIDItNWgzIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMi4yIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPC9zdmc+Cg==",
+      "author": "MindCastlePlayground",
+      "homepage": "https://github.com/MindCastlePlayground/dsh-sse-agent/releases/tag/v0.5.1",
+      "repository": {
+        "url": "https://github.com/MindCastlePlayground/dsh-sse-agent"
+      },
+      "metadata": {
+        "category": "agents",
+        "labels": [
+          "streaming",
+          "tools"
+        ],
+        "keywords": [
+          "SSE",
+          "接口",
+          "流式",
+          "第三方",
+          "接入",
+          "streaming",
+          "server-sent",
+          "events"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.5.1",
+          "publishTimestamp": 1798429154,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "commit": "94be8aed54e605a36effdeba38f919f6cd7569eb",
+            "path": "packages/dsh-sse-agent"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-0 <0.5.0-0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "dsh-acp-bridge",
+      "title": {
+        "zh": "AAA · ACP 接入",
+        "en": "AAA · ACP Bridge"
+      },
+      "description": {
+        "zh": "在设置中连接本机 ACP 程序，从聊天的模型菜单切换后端。",
+        "en": "Configure local ACP programs in Settings and switch backends from the chat model menu."
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSI+PHJlY3QgeD0iMSIgeT0iMSIgd2lkdGg9IjM4IiBoZWlnaHQ9IjM4IiByeD0iMTEiIGZpbGw9IiMyNTU4YmEiLz48cGF0aCBkPSJNOSAxNmgyMWwtNi02bTcgMTRIMTBsNiA2IiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg==",
+      "author": "MindCastlePlayground",
+      "homepage": "https://github.com/MindCastlePlayground/aaa-dsh-releases/releases/tag/v0.10.0",
+      "metadata": {
+        "category": "agents",
+        "labels": [
+          "local"
+        ],
+        "keywords": [
+          "AAA",
+          "ACP",
+          "本地",
+          "后端",
+          "Codex",
+          "Claude",
+          "Gemini",
+          "OpenCode",
+          "bridge"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.10.0",
+          "publishTimestamp": 1798419915,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "commit": "94be8aed54e605a36effdeba38f919f6cd7569eb",
+            "path": "packages/dsh-acp-bridge"
+          }
+        }
+      ]
+    }
+  ]
+}
