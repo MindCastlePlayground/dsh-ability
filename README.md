@@ -12,6 +12,16 @@ https://raw.githubusercontent.com/MindCastlePlayground/dsh-plugins/main/index.js
 
 索引保存在当前配置中。Web 和 Desktop 分开使用时，各添加一次。支持 Git 索引的版本也可直接填写 [本仓库地址](https://github.com/MindCastlePlayground/dsh-plugins)，默认分支的索引文件是 `index.json`。两种方式任选一种。
 
+## 已经装过本地包，怎样从「发现」更新？
+
+添加索引后，原先用 `.tgz` 安装的插件可能只显示「有新版本」。DSH 要求现有安装和更新目标来自同一 Git 仓库、同一子目录，并固定到具体提交。
+
+可以让宿主外的 Agent 使用 [DSH 插件索引迁移技能](skills/dsh-index-migrate/SKILL.md)。将 [整个技能目录](skills/dsh-index-migrate) 放入 Agent 的技能目录，保留其中的 `scripts`。也可以直接把下面的请求交给能读取 GitHub 仓库和本机文件的 Agent。
+
+> 请使用 https://github.com/MindCastlePlayground/dsh-plugins/tree/main/skills/dsh-index-migrate 检查我的 DSH Desktop。只预览哪些插件可以保留配置、同版本切换到 Git 索引，列出需要升级或改名的插件，先不要修改。
+
+技能默认只读。确认迁移范围后，Agent 会先备份并隔离演练，再通过 DSH CLI 原地替换同名依赖。已改名插件需要单独切换。最新版显示「已安装」是正常的。
+
 ## 插件
 
 点击插件名查看用法。版本链接指向原始发行页，可下载 `.tgz`，在 **插件 → 添加插件** 中选择本地文件安装。

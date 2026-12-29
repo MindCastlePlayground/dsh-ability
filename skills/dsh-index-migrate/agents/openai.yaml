@@ -1,0 +1,4 @@
+interface:
+  display_name: "DSH 插件索引迁移"
+  short_description: "保留插件配置，将本地安装包迁移到 MindCastle Git 索引并验证回退"
+  default_prompt: "使用 $dsh-index-migrate 检查当前 DSH 插件的安装来源，先列出可免卸载迁移的插件和配置备份方案。"
