@@ -85,9 +85,9 @@
         "zh": "全文搜索历史对话，按项目管理会话，让多个 Agent 交接任务。",
         "en": "Search past conversations, organize sessions by project and hand work off between agents."
       },
-      "icon": "https://raw.githubusercontent.com/MindCastlePlayground/dsh-plugins/94be8aed54e605a36effdeba38f919f6cd7569eb/packages/dsh-session-workbench/assets/icon.png",
+      "icon": "https://raw.githubusercontent.com/MindCastlePlayground/dsh-plugins/8da34892ce454c256420c5dd80ba12a36046245a/packages/dsh-session-workbench/assets/icon.png",
       "author": "MindCastlePlayground",
-      "homepage": "https://github.com/MindCastlePlayground/dsh-session-workbench/releases/tag/v2.3.2",
+      "homepage": "https://github.com/MindCastlePlayground/dsh-session-workbench/releases/tag/v2.3.4",
       "repository": {
         "url": "https://github.com/MindCastlePlayground/dsh-session-workbench"
       },
@@ -110,6 +110,19 @@
         ]
       },
       "versions": [
+        {
+          "version": "2.3.4",
+          "publishTimestamp": 1798528323,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "commit": "8da34892ce454c256420c5dd80ba12a36046245a",
+            "path": "packages/dsh-session-workbench"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.1"
+          }
+        },
         {
           "version": "2.3.2",
           "publishTimestamp": 1798507016,
