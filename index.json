@@ -79,6 +79,19 @@
       "name": "dsh-update-center",
       "versions": [
         {
+          "version": "0.2.1",
+          "publishTimestamp": 1798637990,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
+            "commit": "7f375b0f8295eb70290edda1c71eba3e485f2511",
+            "path": "packages/dsh-update-center"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1"
+          }
+        },
+        {
           "version": "0.2.0",
           "publishTimestamp": 1798632624,
           "source": {
@@ -118,7 +131,7 @@
           "update-center"
         ]
       },
-      "homepage": "https://github.com/MindCastlePlayground/dsh-ability/releases/tag/v0.2.0",
+      "homepage": "https://github.com/MindCastlePlayground/dsh-ability/releases/tag/v0.2.1",
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCI+CiAgPHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiByeD0iMTIiIGZpbGw9IiM1NTU3ZDkiLz4KICA8ZyBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjIuNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBmaWxsPSJub25lIj4KICAgIDxwYXRoIGQ9Ik0zMC42IDE1YTExLjggMTEuOCAwIDEgMCAuMSAxME0zMSA4djdoLTciLz4KICAgIDxwYXRoIGQ9Ik0yMCAxNHYxMm0tNS01IDUgNSA1LTUiLz4KICA8L2c+Cjwvc3ZnPgo="
     },
     {

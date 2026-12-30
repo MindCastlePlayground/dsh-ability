@@ -32,7 +32,7 @@ https://raw.githubusercontent.com/MindCastlePlayground/dsh-ability/main/index.js
 
 | 插件 | 用途 | 版本 |
 | --- | --- | --- |
-| [插件更新中心](packages/dsh-update-center/README.md) | 批量检查、预下载、热更新与回退插件 | [0.2.0](https://github.com/MindCastlePlayground/dsh-ability/releases/tag/v0.2.0) |
+| [插件更新中心](packages/dsh-update-center/README.md) | 批量检查、预下载、热更新与回退插件 | [0.2.1](https://github.com/MindCastlePlayground/dsh-ability/releases/tag/v0.2.1) |
 | [会话工作台](packages/dsh-session-workbench/README.md) | 搜索历史对话、管理项目、跨会话交接任务 | [2.3.5](https://github.com/MindCastlePlayground/dsh-session-workbench/releases/tag/v2.3.5) |
 | [InkMotion](packages/dsh-inkmotion/README.md) | 切换开屏和会话动效，使用 Inkline Duo 彩色等宽字体 | [0.6.1](https://github.com/MindCastlePlayground/dsh-ink-motion/releases/tag/v0.6.1) |
 | [续航 · LongTurn](packages/dsh-longturn/README.md) | 在同一轮执行长任务，中途调整要求、复核结果或恢复监控 | [0.15.0-hub.3](https://github.com/MindCastlePlayground/dsh-long-turn/releases/tag/v0.15.0-hub.3) |
