@@ -7361,7 +7361,7 @@ function applyCoordination(ctx) {
 }
 
 // src/manager/index.js
-var BUILD_STAMP = true ? "2.3.4+7c148c2e" : "dev";
+var BUILD_STAMP = true ? "2.3.5+e6622ddb" : "dev";
 var inject = ["webServer", "workspaceRegistry", "sessionPersistence", "sessionQuery", "storageDomain"];
 var MAX_TITLE = 80;
 var STATE_DIR = process.env.DSH_SESSIONS_MANAGER_STAR_DIR || join16(homedir10(), ".dsh", "sessions-manager");
@@ -11687,6 +11687,7 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
   let cacheEpoch = 0;
   let buildMs = 0;
   let size = 0;
+  let unreadable = 0;
   let dbBytes = 0;
   let error = null;
   let blockedAt = 0;
@@ -11771,6 +11772,7 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
         dbBytes = usage(db);
         size = db.prepare("SELECT count(*) AS count FROM sessions").get().count;
         revision = db.prepare("SELECT value FROM metadata WHERE key='revision'").get()?.value || 0;
+        unreadable = Number(db.prepare("SELECT value FROM metadata WHERE key='unreadable'").get()?.value || 0);
         const storedVersion = db.prepare("SELECT value FROM metadata WHERE key='content_version'").get()?.value ?? 0;
         needsContentRefresh = contentVersion !== 0 && storedVersion !== contentVersion;
         blockedAt = db.prepare("SELECT value FROM metadata WHERE key='limited_capacity'").get()?.value || 0;
@@ -11812,7 +11814,7 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
     if (!progress.active && !error && blockedAt === maxBytes) {
       error = { code: ErrorCode.full, message: capacityError().message };
     }
-    return { sessions: size, builtAt: revision, buildMs, dbBytes, maxBytes, ...activity() };
+    return { sessions: size, unreadable, builtAt: revision, buildMs, dbBytes, maxBytes, ...activity() };
   }
   async function open2({ readOnly = false } = {}) {
     const { DatabaseSync: DatabaseSync2 } = await import("node:sqlite");
@@ -11901,20 +11903,37 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
           }
         }
       };
-      const bumpMetadata = (unreadableCount, fullErr) => {
+      const failed = /* @__PURE__ */ new Set();
+      const retryCore = /* @__PURE__ */ new Set();
+      unreadable = Number(db.prepare("SELECT value FROM metadata WHERE key='unreadable'").get()?.value || 0);
+      let retainedCount = Number(db.prepare("SELECT value FROM metadata WHERE key='unreadable_retained'").get()?.value || 0);
+      const retainedFailures = () => [...failed].filter((id) => previous2.has(id)).length;
+      const markFailed = (id, reason) => {
+        failed.add(id);
+        reportError?.(id, reason);
+      };
+      const bumpMetadata = (fullErr) => {
+        const retained = retainedFailures();
         transaction(db, () => {
+          if (retryCore.size) {
+            const invalidate = db.prepare("UPDATE sessions SET signature=NULL WHERE id=? AND signature=?");
+            for (const id of retryCore) invalidate.run(id, previous2.get(id).signature);
+          }
           const putMeta = db.prepare("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
           const lastRevision = Number(db.prepare("SELECT value FROM metadata WHERE key='revision'").get()?.value || 0);
           revision = Math.max(Date.now(), revision + 1, lastRevision + 1);
           buildMs = Date.now() - started;
           putMeta.run("revision", revision);
-          putMeta.run("unreadable", unreadableCount);
+          putMeta.run("unreadable", failed.size);
+          putMeta.run("unreadable_retained", retained);
           putMeta.run("limited_capacity", fullErr ? maxBytes : 0);
           size = Number(db.prepare("SELECT count(*) AS count FROM sessions").get().count);
         });
+        retryCore.clear();
+        unreadable = failed.size;
+        retainedCount = retained;
         dbBytes = usage(db);
       };
-      let unreadable = 0;
       let full = null;
       let deletionChanged = false;
       transaction(db, () => {
@@ -12029,7 +12048,7 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
             await new Promise((resolve3) => setImmediate(resolve3));
           }
           if (migratedCount > 0) {
-            bumpMetadata(unreadable, full);
+            bumpMetadata(full);
             coreReady = true;
             markCoreReady();
           }
@@ -12088,7 +12107,7 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
           await new Promise((resolve3) => setImmediate(resolve3));
         }
         if (backfillChanged || full) {
-          bumpMetadata(unreadable, full);
+          bumpMetadata(full);
         }
         stages.backfill = {
           status: full ? "error" : "done",
@@ -12174,8 +12193,8 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
                 const entry = await read(record, events);
                 return { entry, signature, stage: STAGE_TOOLS, isNew: !prev, liveKey };
               } catch (err) {
-                unreadable++;
-                reportError?.(header.id, err);
+                if (prev?.signature) retryCore.add(header.id);
+                markFailed(header.id, err);
                 return null;
               }
             }));
@@ -12193,8 +12212,8 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
             await new Promise((resolve3) => setImmediate(resolve3));
           }
         }
-        if (coreChanged || deletionChanged || revision === 0 || full) {
-          bumpMetadata(unreadable, full);
+        if (coreChanged || deletionChanged || revision === 0 || full || retryCore.size || failed.size > unreadable) {
+          bumpMetadata(full);
         }
         coreReady = true;
         if (!full) {
@@ -12202,7 +12221,7 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
           needsContentRefresh = false;
         }
         stages.core = {
-          status: full ? "error" : "done",
+          status: full || failed.size ? "error" : "done",
           active: false,
           done: coreTargets.length > 0 ? stages.core.done : activeRecords.length,
           total: coreTargets.length > 0 ? coreTargets.length : activeRecords.length,
@@ -12213,9 +12232,10 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
       if (isStaged && !toolsOnly && !full) {
         const extrasTargets = activeRecords.filter((record) => {
           const prev = previous2.get(record.header.id);
-          return !prev || prev.stage < STAGE_EXTRAS;
+          return prev && prev.stage < STAGE_EXTRAS && !failed.has(record.header.id);
         });
         if (extrasTargets.length > 0) {
+          const beforeExtras = failed.size;
           progress = { active: true, done: 0, total: extrasTargets.length, stage: "extras" };
           stages.extras = { status: "running", active: true, done: 0, total: extrasTargets.length, completedAt: stages.extras.completedAt };
           let extrasChanged = false;
@@ -12236,7 +12256,7 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
                 const res = await readStage(record, events, "extras", baseEntry, cachedExtras);
                 return { entry: res.entry, signature, stage: STAGE_EXTRAS, isNew: !prev, liveKey };
               } catch (err) {
-                reportError?.(header.id, err);
+                markFailed(header.id, err);
                 return null;
               }
             }));
@@ -12253,11 +12273,11 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
             stages.extras.done = progress.done;
             await new Promise((resolve3) => setImmediate(resolve3));
           }
-          if (extrasChanged || full) {
-            bumpMetadata(unreadable, full);
+          if (extrasChanged || full || failed.size > unreadable) {
+            bumpMetadata(full);
           }
           stages.extras = {
-            status: full ? "error" : "done",
+            status: full || failed.size !== beforeExtras ? "error" : "done",
             active: false,
             done: stages.extras.done,
             total: extrasTargets.length,
@@ -12276,9 +12296,10 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
       if (isStaged && (buildOptions.includeTools || buildOptions.includeOutputs) && !full) {
         const toolsTargets = activeRecords.filter((record) => {
           const prev = previous2.get(record.header.id);
-          return !prev || prev.stage < STAGE_TOOLS;
+          return prev?.stage === STAGE_EXTRAS && !failed.has(record.header.id);
         });
         if (toolsTargets.length > 0) {
+          const beforeTools = failed.size;
           progress = { active: true, done: 0, total: toolsTargets.length, stage: "tools" };
           stages.tools = { enabled: true, status: "running", active: true, done: 0, total: toolsTargets.length, completedAt: stages.tools.completedAt };
           let toolsChanged = false;
@@ -12297,7 +12318,7 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
                 const res = await readStage(record, events, "tools", baseEntry, void 0, buildOptions);
                 return { entry: res.entry, signature, stage: STAGE_TOOLS, isNew: !prev, liveKey };
               } catch (err) {
-                reportError?.(header.id, err);
+                markFailed(header.id, err);
                 return null;
               }
             }));
@@ -12314,12 +12335,12 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
             stages.tools.done = progress.done;
             await new Promise((resolve3) => setImmediate(resolve3));
           }
-          if (toolsChanged || full) {
-            bumpMetadata(unreadable, full);
+          if (toolsChanged || full || failed.size > unreadable) {
+            bumpMetadata(full);
           }
           stages.tools = {
             enabled: includeTools || includeOutputs,
-            status: full ? "error" : buildOptions.includeTools || buildOptions.includeOutputs ? "done" : "idle",
+            status: full || failed.size !== beforeTools ? "error" : buildOptions.includeTools || buildOptions.includeOutputs ? "done" : "idle",
             active: false,
             done: stages.tools.done,
             total: toolsTargets.length,
@@ -12341,6 +12362,7 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
       if (toolsOnly) {
         markCoreReady();
       }
+      if (!full && (unreadable !== failed.size || retainedCount !== retainedFailures())) bumpMetadata(full);
       dbBytes = usage(db);
       blockedAt = full ? maxBytes : 0;
       inspected = true;
@@ -12545,7 +12567,8 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
           buildMs,
           scan,
           indexed: Number(db.prepare("SELECT count(*) AS count FROM sessions").get().count),
-          unreadable: Number(db.prepare("SELECT value FROM metadata WHERE key='unreadable'").get()?.value || 0)
+          unreadable: Number(db.prepare("SELECT value FROM metadata WHERE key='unreadable'").get()?.value || 0),
+          retained: Number(db.prepare("SELECT value FROM metadata WHERE key='unreadable_retained'").get()?.value || 0)
         };
       } finally {
         db.close();
@@ -12787,6 +12810,22 @@ function matchesTextForField(text, parsed, field, { unqualifiedFields, partial =
   }
   return false;
 }
+function fieldMatchWords(field, text, clauses, unqualifiedFields) {
+  if (!text) return [];
+  const lower = text.toLowerCase();
+  const sources = unqualifiedFields.includes(field) ? [field, null] : [field];
+  const hits = /* @__PURE__ */ new Set();
+  for (const { positives, negatives } of clauses) {
+    if (negatives.some((term) => sources.includes(term.field) && lower.includes(term.text))) continue;
+    for (const source of sources) {
+      const terms = positives.filter((term) => term.field === source);
+      if (terms.every((term) => lower.includes(term.text))) {
+        for (const term of terms) hits.add(term.text);
+      }
+    }
+  }
+  return [...hits];
+}
 function matchingSearchClauses(fields, parsed, { unqualifiedFields, unqualifiedValues, localExclusions = false } = {}) {
   if (!parsed?.clauses?.length) return [];
   const values = Object.entries(fields ?? {}).map(([field, value]) => [
@@ -12822,6 +12861,49 @@ function ftsClauseWords(parsed) {
     groups.push(bodyTerms);
   }
   return groups.length > 0 ? groups : null;
+}
+
+// src/search/text-offsets.js
+function extraLowercaseUnits(text, lower) {
+  if (text.length === lower.length) return null;
+  const added = new Uint32Array(lower.length - text.length);
+  let offset = 0;
+  let count = 0;
+  for (const char of text) {
+    const width = char.toLowerCase().length;
+    for (let i = char.length; i < width; i++) added[count++] = offset + i;
+    if (count === added.length) break;
+    offset += width;
+  }
+  return added;
+}
+function originalOffset(text, added, at, end = false) {
+  if (added) {
+    let lo = 0, hi = added.length;
+    const unit = end ? at - 1 : at;
+    while (lo < hi) {
+      const mid = lo + hi >>> 1;
+      if (added[mid] <= unit) lo = mid + 1;
+      else hi = mid;
+    }
+    at -= lo;
+  }
+  return text.codePointAt(at - 1) > 65535 ? at + (end ? 1 : -1) : at;
+}
+function firstHitOffset(text, words) {
+  const lower = text.toLowerCase();
+  let first = -1;
+  for (const word of words) {
+    if (!word) continue;
+    const at = lower.indexOf(word);
+    if (at >= 0 && (first < 0 || at < first)) first = at;
+  }
+  return first <= 0 ? first : originalOffset(text, extraLowercaseUnits(text, lower), first);
+}
+function sliceText(text, start, end) {
+  if (text.codePointAt(start - 1) > 65535) start--;
+  if (text.codePointAt(end - 1) > 65535) end--;
+  return text.slice(start, end);
 }
 
 // src/manager/client/logic.js
@@ -13070,7 +13152,7 @@ async function sidebarSearch(query, index, raw, archivedSessionIds = []) {
         turn: question.turn,
         ...question.logicalTurn != null && { logicalTurn: question.logicalTurn },
         kind: isInput ? "question" : "paragraph",
-        anchor: match.text.slice(0, ANCHOR_CHARS),
+        anchor: sliceText(match.text, 0, ANCHOR_CHARS),
         ...!isInput && { index: question.paragraphs.slice(0, question.paragraphs.indexOf(match) + 1).filter((p) => p.kind === "text").length }
       };
       items.push({
@@ -13129,6 +13211,7 @@ async function executeSearch(index, recent, filters, responseCache, readMetadata
   const offset = Number.isSafeInteger(payload.offset) && payload.offset > 0 ? payload.offset : 0;
   const pageSize = Number.isSafeInteger(payload.pageSize) && payload.pageSize > 0 ? Math.min(payload.pageSize, MAX_RESULT_SESSIONS) : DEFAULT_RESULT_SESSIONS;
   const parsed = parseSearchQuery(query);
+  const matchSources = payload.matchSources === true && !payload.agent;
   const fieldName = (field) => field === "session" ? "title" : field;
   const defaultFileSearch = spec.file;
   const unqualifiedFields = Object.keys(spec).filter((field) => spec[field]).map(fieldName);
@@ -13147,7 +13230,7 @@ async function executeSearch(index, recent, filters, responseCache, readMetadata
   const { progress, stages, coreReady, toolsEnabled, outputsEnabled, error: indexError2 } = await index.status();
   const outputDisabled = !!spec.output && !outputsEnabled;
   if (outputDisabled) spec.output = false;
-  const partial = progress.active && !coreReady || indexError2 !== null;
+  const partial = progress.active && !coreReady || indexError2 !== null || snapshot.unreadable > 0;
   const metadataKey = metadata.size ? createHash3("sha256").update(JSON.stringify([...metadata])).digest("hex") : "";
   const scoped = active.workspaceId || active.workspacePath !== void 0 || parsed.workspaceTerms.length || parsed.negWorkspaceTerms.length;
   const workspaces = scoped && registry?.list ? registry.list() : [];
@@ -13161,15 +13244,16 @@ async function executeSearch(index, recent, filters, responseCache, readMetadata
     const w = owner(entry.id, entry.cwd);
     return { id: w?.id, path: mainDirectory(registry, w) ?? (registry.resolveBySession ? "" : entry.cwd) };
   } : void 0;
-  const cacheKey = JSON.stringify([revision, snapshot.cacheEpoch, workspaceKey, progress.active, progress.done, query, scope, fields, surface, order, outputsEnabled, active, pageSize, metadataKey]);
+  const cacheKey = JSON.stringify([revision, snapshot.cacheEpoch, workspaceKey, progress.active, progress.done, query, scope, fields, surface, order, outputsEnabled, active, pageSize, metadataKey, matchSources]);
   let cached = responseCache.get(cacheKey);
   const fresh = cached === void 0 || Date.now() - cached.at >= RESPONSE_TTL_MS;
   if (fresh) {
-    const metadataOnly = !spec.session && !spec.question && !spec.paragraph && !spec.file && !spec.error && !spec.summary && !spec.output && (spec.note || spec.tag) && parsed.clauses.length > 0 && parsed.clauses.every((clause) => clause.positives.length > 0);
     const scanTerms = ftsClauseWords(parsed);
     const metadataIds = [...metadata].filter(([, fields2]) => metadataCouldMatch(fields2, parsed)).map(([id]) => id);
+    const onlyMetadataFields = !spec.session && !spec.question && !spec.paragraph && !spec.file && !spec.error && !spec.summary && !spec.output;
+    const metadataOnly = (spec.note || spec.tag) && parsed.clauses.length > 0 && (onlyMetadataFields ? parsed.clauses.every((clause) => clause.positives.length > 0) : metadataIds.length * 2 <= snapshot.indexed && parsed.clauses.every((clause) => clause.positives.some((term) => term.field === "note" || term.field === "tag")));
     const candidates = snapshot.scan(scanTerms, active.includeDeleted, void 0, metadataIds, metadataOnly);
-    cached = { at: Date.now(), snapshot, pending: searchCorpus(candidates, query, scope, spec, parsed, started, active, pageSize, metadata, surface, order, membership, unqualifiedFields, defaultFileSearch) };
+    cached = { at: Date.now(), snapshot, pending: searchCorpus(candidates, query, scope, spec, parsed, started, active, pageSize, metadata, surface, order, membership, unqualifiedFields, defaultFileSearch, matchSources) };
     responseCache.set(cacheKey, cached);
     if (responseCache.size > MAX_RESPONSE_CACHE) {
       responseCache.delete(responseCache.keys().next().value);
@@ -13183,10 +13267,13 @@ async function executeSearch(index, recent, filters, responseCache, readMetadata
     throw error;
   }
   const totalMatches = base.ids.length;
+  if (!payload.agent && totalMatches > pageSize) {
+    cached.pageOrder ??= createHash3("sha256").update(JSON.stringify(base.ids)).digest("base64url");
+  }
   let sessions = base.sessions;
   if (offset > 0 || order === "relevance") {
     const pageIds = base.ids.slice(offset, offset + pageSize);
-    const page = await searchCorpus(cached.snapshot.scan([], active.includeDeleted, pageIds), query, scope, spec, parsed, started, active, pageSize, metadata, surface, "time", membership, unqualifiedFields, defaultFileSearch);
+    const page = await searchCorpus(cached.snapshot.scan([], active.includeDeleted, pageIds), query, scope, spec, parsed, started, active, pageSize, metadata, surface, "time", membership, unqualifiedFields, defaultFileSearch, matchSources);
     const rows = new Map(page.sessions.map((row) => [row.id, row]));
     sessions = pageIds.map((id) => rows.get(id)).filter(Boolean);
   }
@@ -13199,6 +13286,7 @@ async function executeSearch(index, recent, filters, responseCache, readMetadata
     highlightWords: parsed.highlightWords,
     sessions,
     totalMatches,
+    ...!payload.agent && cached.pageOrder ? { pageOrder: cached.pageOrder } : {},
     nextOffset: offset + pageSize < totalMatches ? offset + pageSize : null,
     offset,
     pageSize,
@@ -13206,7 +13294,8 @@ async function executeSearch(index, recent, filters, responseCache, readMetadata
     coverage: {
       ...base.coverage,
       indexed: snapshot.indexed,
-      total: Math.max(snapshot.indexed + snapshot.unreadable, progress.total),
+      total: Math.max(snapshot.indexed + snapshot.unreadable - (snapshot.retained || 0), progress.total),
+      ...snapshot.retained ? { retained: snapshot.retained } : {},
       unreadable: snapshot.unreadable,
       partial,
       progress,
@@ -14226,16 +14315,42 @@ function countHits(text, words) {
   }
   return total;
 }
-function snippetOf(text, words, budget) {
-  const lower = text.toLowerCase();
-  let anchor = -1;
-  for (const word of words) {
-    const at = lower.indexOf(word);
-    if (at >= 0 && (anchor < 0 || at < anchor)) anchor = at;
+function fileMatchWords(files, paths, clauses, unqualifiedFields) {
+  return files.map((name2) => {
+    const hits = new Set(fieldMatchWords("file", name2, clauses, unqualifiedFields));
+    for (const path2 of paths ?? []) {
+      if (basename4(path2) !== name2) continue;
+      for (const word of fieldMatchWords("file", path2, clauses, unqualifiedFields)) hits.add(word);
+    }
+    return [...hits];
+  });
+}
+function sessionMatchSources(title, note, tags, clauses, unqualifiedFields) {
+  const wordsFor = (field, text) => fieldMatchWords(field, text, clauses, unqualifiedFields);
+  const fieldWords = { title: wordsFor("title", title) };
+  const result = { matched: fieldWords.title.length > 0, fieldWords };
+  const noteWords = wordsFor("note", note);
+  if (noteWords.length) {
+    fieldWords.note = noteWords;
+    result.noteMatch = snippetOf(note, noteWords, SNIPPET_CHARS, 12);
   }
-  if (anchor < 0) anchor = 0;
-  const start = Math.max(0, anchor - Math.floor(budget / 4));
-  const end = Math.min(text.length, start + budget);
+  const tagWords = /* @__PURE__ */ new Set();
+  for (const tag of tags ?? []) {
+    const words = wordsFor("tag", tag);
+    if (!words.length) continue;
+    for (const word of words) tagWords.add(word);
+    result.tagMatches ??= [];
+    result.tagMatches.push(tag);
+  }
+  if (tagWords.size) fieldWords.tag = [...tagWords];
+  return result;
+}
+function snippetOf(text, words, budget, lead = Math.floor(budget / 4)) {
+  const anchor = Math.max(0, firstHitOffset(text, words));
+  let start = Math.max(0, anchor - lead);
+  if (text.codePointAt(start - 1) > 65535) start--;
+  let end = Math.min(text.length, start + budget);
+  if (text.codePointAt(end - 1) > 65535) end--;
   const sliced = text.slice(start, end);
   return `${start > 0 ? "\u2026" : ""}${sliced}${end < text.length ? "\u2026" : ""}`;
 }
@@ -14255,7 +14370,7 @@ function emptyResult(query, scope, started) {
     }
   };
 }
-async function searchCorpus(corpus, query, scope, spec, originalParsed, started, filters, pageSize, metadata, surface, order, membership, unqualifiedFields, defaultFileSearch) {
+async function searchCorpus(corpus, query, scope, spec, originalParsed, started, filters, pageSize, metadata, surface, order, membership, unqualifiedFields, defaultFileSearch, matchSources) {
   const matchStarted = Date.now();
   const effSince = originalParsed.since !== "" ? originalParsed.since : filters.since;
   const effUntil = originalParsed.until !== "" ? originalParsed.until : filters.until;
@@ -14325,14 +14440,13 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
       const rowOptions = { unqualifiedFields, partial: true };
       const titleMatched = Boolean(spec.session && (filterOnlyQuery ? true : matchesTextForField(entry.title, parsed, "title", rowOptions)));
       const meta = metadata.get(entry.id);
-      const fieldsMatched = {};
-      if (meta?.note && matchesTextForField(meta.note, parsed, "note", rowOptions)) {
-        fieldsMatched.noteMatch = snippetOf(meta.note, words, SNIPPET_CHARS);
-      }
+      const noteMatched = meta?.note && matchesTextForField(meta.note, parsed, "note", rowOptions);
       const tagMatches = meta?.tag?.filter((tag) => matchesTextForField(tag, parsed, "tag", rowOptions));
-      if (tagMatches?.length) fieldsMatched.tagMatches = tagMatches;
-      const hasMetadataMatch = Boolean(fieldsMatched.noteMatch || fieldsMatched.tagMatches?.length);
+      const hasMetadataMatch = Boolean(noteMatched || tagMatches?.length);
+      const showRowSources = matchSources && order === "time" && contentPage.length < pageSize;
+      const splitWords = showRowSources && (clauses.length > 1 || words.length > 1 && clauses[0].positives.some((term) => term.field !== null));
       const questions = [];
+      let omittedHits = 0;
       for (const question of hasTurnScope && !filterOnlyQuery ? entry.questions : []) {
         if (question.turn < minTurn) continue;
         if (!inWindow(question.time, sinceMs, untilMs)) continue;
@@ -14342,13 +14456,15 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
         const partFileHit = spec.question || spec.file ? parts.find((part) => matchesFiles(part.files, parsed, [], rowOptions).length > 0) : void 0;
         const matchedPart = partTextHit !== void 0 ? partTextHit : partFileHit;
         const questionMatched = matchedPart !== void 0;
+        const omittedTurn = questions.length >= MAX_RESULT_QUESTIONS;
+        if (showRowSources && omittedTurn && questionMatched) omittedHits++;
         const questionFiles = [];
         for (const part of parts) {
           for (const name2 of part.files) pushUnique(questionFiles, name2, MAX_FILES2);
         }
         const anchorPart = matchedPart !== void 0 ? matchedPart : parts[0];
         const anchorText = anchorPart === void 0 ? "" : anchorPart.text;
-        const anchor = anchorText !== "" ? anchorText.slice(0, ANCHOR_CHARS) : anchorPart === void 0 ? "" : anchorPart.files[0] || "";
+        const anchor = anchorText !== "" ? sliceText(anchorText, 0, ANCHOR_CHARS) : anchorPart === void 0 ? "" : anchorPart.files[0] || "";
         const questionSeq = anchorPart === void 0 ? question.seq : anchorPart.seq;
         const matchedFiles = matchedPart !== void 0 && (spec.question || spec.file) ? matchesFiles(matchedPart.files, parsed, [], rowOptions) : [];
         const paragraphs = [];
@@ -14369,6 +14485,9 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
           const fileHits = spec.file && isFile ? matchesFiles(paragraph.files, parsed, paragraph.filePaths, fileOptions) : [];
           if (!textMatched && fileHits.length === 0) continue;
           paragraphCount += 1;
+          const paragraphWords = splitWords && textMatched ? fieldMatchWords(field, paragraph.text, clauses, unqualifiedFields) : words;
+          const hits = (textMatched ? countHits(paragraph.text, paragraphWords) : 0) + fileHits.length;
+          if (showRowSources && (omittedTurn || paragraphs.length >= MAX_RESULT_PARAGRAPHS)) omittedHits += hits || 1;
           paragraphs.push({
             seq: paragraph.seq,
             index: isText ? paragraphIndex : 0,
@@ -14376,9 +14495,11 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
             turn: questionNumber,
             kind: paragraph.kind,
             ...isFile && paragraph.edited ? { edited: true } : {},
-            text: isFile ? "" : snippetOf(paragraph.text, words, SNIPPET_CHARS),
-            anchor: isFile ? paragraph.files[0] || "" : paragraph.text.slice(0, ANCHOR_CHARS),
-            hits: (textMatched ? countHits(paragraph.text, words) : 0) + fileHits.length,
+            text: isFile ? "" : snippetOf(paragraph.text, paragraphWords, SNIPPET_CHARS),
+            ...paragraphWords !== words ? { highlightWords: paragraphWords } : {},
+            ...showRowSources && isFile ? { fileWords: fileMatchWords(paragraph.files, paragraph.filePaths, clauses, fileOptions.unqualifiedFields) } : {},
+            anchor: isFile ? paragraph.files[0] || "" : sliceText(paragraph.text, 0, ANCHOR_CHARS),
+            hits,
             matched: true,
             textMatched: !!textMatched,
             outputFiles: paragraph.files,
@@ -14388,18 +14509,22 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
         }
         if (!questionMatched && paragraphs.length === 0) continue;
         if (paragraphs.length > MAX_RESULT_PARAGRAPHS) truncated = true;
+        const questionWords = !showRowSources ? words : !partTextHit ? [] : splitWords ? fieldMatchWords("question", anchorText, clauses, unqualifiedFields) : words;
         questions.push({
           seq: questionSeq,
           surface: anchorPart?.surface,
           number: questionNumber,
           ...question.logicalTurn != null && { logicalTurn: question.logicalTurn },
           anchor,
-          text: anchorText === "" ? "" : snippetOf(anchorText, words, QUESTION_CHARS),
+          text: anchorText === "" ? "" : snippetOf(anchorText, questionWords, QUESTION_CHARS),
+          ...questionWords !== words ? { highlightWords: questionWords } : {},
+          ...showRowSources && questionFiles.length ? { fileWords: fileMatchWords(questionFiles, [], clauses, unqualifiedFields) } : {},
           matched: questionMatched,
           textMatched: partTextHit !== void 0,
           inputFiles: questionFiles,
           matchedFiles,
           paragraphTotal,
+          ...matchSources && paragraphs.length > MAX_RESULT_PARAGRAPHS ? { omittedMatches: paragraphs.length - MAX_RESULT_PARAGRAPHS } : {},
           paragraphs: paragraphs.slice(0, MAX_RESULT_PARAGRAPHS)
         });
         questionCount += 1;
@@ -14431,9 +14556,13 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
         cwd: entry.cwd,
         ...project?.id ? { workspaceId: project.id } : {},
         createdAt: entry.createdAt,
-        matched: titleMatched,
-        ...fieldsMatched,
+        ...matchSources ? sessionMatchSources(titleMatched && entry.title, noteMatched && meta.note, tagMatches, clauses, unqualifiedFields) : {
+          matched: titleMatched,
+          ...noteMatched ? { noteMatch: snippetOf(meta.note, words, SNIPPET_CHARS) } : {},
+          ...tagMatches?.length ? { tagMatches } : {}
+        },
         questionTotal: entry.questions.length,
+        ...omittedHits ? { omittedHits } : {},
         paragraphTotal: entry.questions.reduce((sum, question) => sum + question.paragraphs.length, 0),
         questions: questions.slice(0, MAX_RESULT_QUESTIONS)
       });
@@ -17317,8 +17446,8 @@ async function installDownloadedTarball(tgzPath, expectedVersion, profileEnv, op
 
 // src/updater/host.js
 var updaterServices = ["webServer"];
-var BUILD_STAMP2 = true ? "2.3.4+7c148c2e" : "dev";
-var PLUGIN_VERSION = true ? "2.3.4" : null;
+var BUILD_STAMP2 = true ? "2.3.5+e6622ddb" : "dev";
+var PLUGIN_VERSION = true ? "2.3.5" : null;
 function resolveCurrentVersion(override) {
   if (typeof override === "string" && override.trim()) {
     return normalizeVersion(override) || override.trim();

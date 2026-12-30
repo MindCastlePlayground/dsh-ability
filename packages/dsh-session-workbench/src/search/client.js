@@ -1,7 +1,8 @@
 import { activeSidechatId, openSidechat, requestSidechat } from '../sidechat/navigation.js'
 import { resolveBranchPointAnchor } from '../manager/client/logic.js'
-import { extractHighlightWords, matchingSearchClauses, matchesTextForField, parseSearchQuery } from './query-syntax.js'
+import { extractHighlightWords, fieldMatchWords, matchingSearchClauses, matchesTextForField, parseSearchQuery } from './query-syntax.js'
 import { landingExcerpt, messageSeq, nextMatch, resolveSearchNode, searchRow } from './landing.js'
+import { extraLowercaseUnits, firstHitOffset, originalOffset, sliceText } from './text-offsets.js'
 
 // Keep DSH's access check and primary matches. A disabled native index is
 // explicitly distinguishable from permission, transport and query failures.
@@ -199,15 +200,6 @@ export function createSearchClient(React) {
     if (set.size === 2 && set.has('session') && set.has('question')) return 'session-question'
     return 'all'
   }
-  function fieldsFromLegacyScope(scope) {
-    if (scope === 'session') return ['session']
-    if (scope === 'question') return ['question']
-    if (scope === 'paragraph') return ['paragraph', 'file', 'error']
-    if (scope === 'session-question') return ['session', 'question']
-    if (scope === 'file') return ['file']
-    if (scope === 'error') return ['error']
-    return DEFAULT_GLOBAL_FIELD_IDS.slice()
-  }
   function panelScopeFromFields(fields) {
     const set = new Set(Array.isArray(fields) ? fields : ALL_PANEL_FIELD_IDS)
     if (set.has('question') && set.has('paragraph')) return 'all'
@@ -257,6 +249,7 @@ export function createSearchClient(React) {
     'scope.selectAllTip': '勾选全部检索范围',
     'scope.invert': '反选',
     'scope.invertTip': '反转当前检索范围的勾选状态',
+    'scope.none': '未选范围',
     'scope.noneHint': '请至少勾选一个检索范围',
     'global.title': '全局搜索',
     /* The rail is icon-only: this longer label is the tooltip/aria text, so the scope is clear
@@ -271,11 +264,14 @@ export function createSearchClient(React) {
     'global.field.error': '报错信息',
     'global.field.summary': '压缩摘要',
     'global.field.output': '工具输出',
+    'global.field.note': '备注',
+    'global.field.tag': '标签',
     'global.fieldTip.summary': '搜索压缩检查点的正文，可用 summary: 指定',
     'global.fieldTip.output': '搜索工具返回的文本，可用 output: 指定',
     'global.outputIndex': '索引工具输出',
-    'global.outputTip': '在本机保存工具返回的文本，可能包含敏感信息并增加磁盘占用',
-    'global.outputOff': '要搜索工具输出，请先在上方开启「索引工具输出」。',
+    'global.outputTip': '开启后会在本机保存工具返回的文本，可能包含敏感信息并增加磁盘占用。',
+    'global.outputOff': '工具输出未纳入索引',
+    'global.outputSettings': '查看索引设置',
     'global.surface': '消息范围',
     'global.all': '全部记录',
     'global.current': '当前上下文',
@@ -318,10 +314,18 @@ export function createSearchClient(React) {
     'global.scopeHint.error': '只匹配报错信息',
     'global.scopeHint.summary': '只匹配压缩摘要',
     'global.scopeHint.output': '只匹配工具输出',
+    'global.scopeHint.filterOnly': '仅按筛选条件显示会话',
     'global.search': '搜索',
     'global.idle': '输入关键词开始全局检索',
     'global.loading': '检索中…',
+    'global.composing': '选字后搜索',
+    'global.indexSettings': '索引设置',
+    'global.defaultFields': '标题、问答等',
     'global.empty': '没有匹配的内容',
+    'global.partialEmpty': '已索引的内容中没有匹配项',
+    'global.partialBody': '部分会话未能读取或更新，结果可能不完整。',
+    'global.partialRetry': '重试更新索引',
+    'global.limitedBody': '部分记录已截断，未收录的内容无法检索。',
     'global.emptyBody': '换个关键词，或放宽日期/轮次筛选。',
     'global.error': '检索失败',
     'global.retry': '重试',
@@ -338,7 +342,7 @@ export function createSearchClient(React) {
     'global.question.empty': '（无输入文本）',
     'global.paragraph.label': '第 {index} 段',
     'global.paragraph.hits': '{count} 处',
-    'global.paragraph.more': '还有 {count} 段未显示',
+    'global.paragraph.more': '还有 {count} 条匹配未显示',
     'global.file.input': '输入',
     'global.file.output': '输出',
     'global.sideFailed': '未能在右侧边栏打开这条侧聊。',
@@ -364,7 +368,9 @@ export function createSearchClient(React) {
     'jump.paraHint': '跳到这一段并高亮命中内容',
     'file.only': '文件',
     'global.refresh': '刷新索引',
-    'global.widen': '在全部范围中搜索',
+    'global.widen': '补全默认检索范围',
+    'global.widenField': '也搜索{field}',
+    'global.useDefaults': '使用默认检索范围',
     'global.recent': '最近搜索',
     'global.firstIndex': '首次检索需要建立索引，可能稍慢',
     'global.progress': '正在建立核心索引（标题 / 输入 / 输出）· {done}/{total} 个会话',
@@ -386,10 +392,12 @@ export function createSearchClient(React) {
     'filters.summary.all': '全部范围',
     'global.coverage.ratio': '已索引 {indexed}/{total} 个会话',
     'global.coverage.unreadable': '{count} 未读取',
+    'global.coverage.retained': '{count} 个会话未完整更新，内容可能过时',
     'global.coverage.limited': '{count} 已截断',
     'global.coverage.title': '索引覆盖范围：已索引 {indexed} / 共 {total} 个会话（未读取 {unreadable}，日志截断 {limited}）',
     'global.section.content': '对话内容命中',
     'global.section.titleOnly': '仅标题命中',
+    'global.section.details': '标题、备注或标签命中',
     'global.badge.content': '正文命中',
     'global.badge.titleOnly': '仅标题',
     'global.matchSummary': '{turns} 轮 · {snippets} 条片段',
@@ -399,6 +407,7 @@ export function createSearchClient(React) {
     'global.pager.prev': '上一页',
     'global.pager.next': '下一页',
     'global.revisionChanged': '索引已更新',
+    'global.pageRestarted': '搜索结果已更新，已返回第一页',
   }
 
   const en = {
@@ -437,6 +446,7 @@ export function createSearchClient(React) {
     'scope.selectAllTip': 'Check every searchable scope',
     'scope.invert': 'Invert',
     'scope.invertTip': 'Invert the current scope selection',
+    'scope.none': 'No scope selected',
     'scope.noneHint': 'Select at least one search scope',
     'global.title': 'Global search',
     'global.railLabel': 'Global search · all sessions',
@@ -449,11 +459,14 @@ export function createSearchClient(React) {
     'global.field.error': 'Errors',
     'global.field.summary': 'Summaries',
     'global.field.output': 'Tool output',
+    'global.field.note': 'Notes',
+    'global.field.tag': 'Tags',
     'global.fieldTip.summary': 'Search compaction checkpoints with summary:',
     'global.fieldTip.output': 'Search tool response text with output:',
     'global.outputIndex': 'Index tool output',
-    'global.outputTip': 'Store tool response text locally. It may contain sensitive information and increase disk usage.',
-    'global.outputOff': 'Enable “Index tool output” above to search tool responses.',
+    'global.outputTip': 'Indexing saves tool responses locally. They may contain sensitive information and use more disk space.',
+    'global.outputOff': 'Tool output is not indexed',
+    'global.outputSettings': 'View index settings',
     'global.surface': 'Message scope',
     'global.all': 'All records',
     'global.current': 'Current context',
@@ -496,10 +509,18 @@ export function createSearchClient(React) {
     'global.scopeHint.error': 'only error messages are matched',
     'global.scopeHint.summary': 'Only compaction summaries',
     'global.scopeHint.output': 'Only tool output',
+    'global.scopeHint.filterOnly': 'Showing sessions that match the filters',
     'global.search': 'Search',
     'global.idle': 'Type keywords to search every session',
     'global.loading': 'Searching…',
+    'global.composing': 'Search starts when you finish typing',
+    'global.indexSettings': 'Index settings',
+    'global.defaultFields': 'Titles, messages and more',
     'global.empty': 'No matches',
+    'global.partialEmpty': 'No matches in indexed content',
+    'global.partialBody': 'Some sessions could not be read or updated. Results may be incomplete.',
+    'global.partialRetry': 'Retry index update',
+    'global.limitedBody': 'Some logs were truncated. Content outside the index cannot be searched.',
     'global.emptyBody': 'Try another keyword, or widen the date/turn filter.',
     'global.error': 'Search failed',
     'global.retry': 'Retry',
@@ -516,7 +537,7 @@ export function createSearchClient(React) {
     'global.question.empty': '(no input text)',
     'global.paragraph.label': 'Paragraph {index}',
     'global.paragraph.hits': '{count} hits',
-    'global.paragraph.more': '{count} more paragraphs not shown',
+    'global.paragraph.more': '{count} more matching items not shown',
     'global.file.input': 'in',
     'global.file.output': 'out',
     'global.sideFailed': 'Could not open this side chat in the right sidebar.',
@@ -542,7 +563,9 @@ export function createSearchClient(React) {
     'jump.paraHint': 'Jump to this paragraph and highlight the match',
     'file.only': 'File',
     'global.refresh': 'Refresh index',
-    'global.widen': 'Search all scopes',
+    'global.widen': 'Add default search fields',
+    'global.widenField': 'Also search {field}',
+    'global.useDefaults': 'Use default search fields',
     'global.recent': 'Recent',
     'global.firstIndex': 'The first search builds the index, so it may take a moment',
     'global.progress': 'Building core index (titles / inputs / outputs) · {done}/{total} sessions',
@@ -564,10 +587,12 @@ export function createSearchClient(React) {
     'filters.summary.all': 'All',
     'global.coverage.ratio': '{indexed}/{total} sessions indexed',
     'global.coverage.unreadable': '{count} unreadable',
+    'global.coverage.retained': '{count} incomplete updates, results may be out of date',
     'global.coverage.limited': '{count} truncated',
     'global.coverage.title': 'Index coverage: {indexed} of {total} sessions indexed ({unreadable} unreadable, {limited} truncated logs)',
     'global.section.content': 'Conversation matches',
     'global.section.titleOnly': 'Title-only matches',
+    'global.section.details': 'Title, note or tag matches',
     'global.badge.content': 'Content',
     'global.badge.titleOnly': 'Title only',
     'global.matchSummary': '{turns} turns · {snippets} snippets',
@@ -577,6 +602,7 @@ export function createSearchClient(React) {
     'global.pager.prev': 'Previous',
     'global.pager.next': 'Next',
     'global.revisionChanged': 'Index updated',
+    'global.pageRestarted': 'Results changed. Back on the first page.',
   }
 
   const SEARCH_CSS = [
@@ -702,6 +728,7 @@ export function createSearchClient(React) {
     '.dsh-cg-file{max-width:220px;padding:1px 6px;border:.5px solid var(--dsw-alias-border-l1);border-radius:999px;color:var(--dsw-alias-label-secondary);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
     '.dsh-cg-file[data-kind="in"]{border-style:dashed}',
     '.dsh-cg-state{padding:48px 12px;text-align:center;color:var(--dsw-alias-label-secondary);line-height:1.7}',
+    '.dsh-cg-state .dsh-cg-recover{display:flex;margin:12px auto 0}',
     /* The loading row keeps the spinner and its label on one optical line. */
     '.dsh-cg-state--row{display:flex;align-items:center;justify-content:center;gap:8px;line-height:1}',
     /* First-build progress: the page swaps its whole workspace for this while it runs. */
@@ -789,8 +816,21 @@ export function createSearchClient(React) {
     '.dsh-cg-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4f6ef7));outline-offset:-2px}',
     '.dsh-cg-session-title{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;font-weight:600;line-height:1.4;letter-spacing:-0.01em}',
     '.dsh-cg-session-sub{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:2px 12px 7px 34px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1.4;font-variant-numeric:tabular-nums}',
+    '@media (max-width:520px){',
+    '.dsh-cg-session-heading{display:flex;align-items:center;flex-wrap:wrap;gap:3px 6px;padding:3px 10px 7px}',
+    '.dsh-cg-session-heading .dsh-cg-session-top{display:contents}',
+    '.dsh-cg-session-heading .dsh-cg-toggle{order:-2;flex:1 1 calc(100% - 58px);min-height:44px}',
+    '.dsh-cg-session-heading .dsh-cg-caret-space{display:none}',
+    '.dsh-cg-session-heading .dsh-cg-open{order:-1;min-height:44px;min-width:48px}',
+    '.dsh-cg-session-heading .dsh-cg-deleted{order:-1;text-align:center}',
+    '.dsh-cg-session-heading .dsh-cg-session-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;text-wrap:balance;overflow-wrap:anywhere}',
+    '.dsh-cg-session-heading .dsh-cg-session-sub{flex:1 1 114px;min-width:0;padding:0;gap:4px}',
+    '.dsh-cg-session-heading .dsh-cg-path{flex:1 1 60px;min-width:0;max-width:100%;direction:rtl;text-align:left}',
+    '}',
     '.dsh-cg-dot{flex:none;width:2px;height:2px;border-radius:50%;background:currentColor;opacity:.6}',
     '.dsh-cg-path{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.dsh-cg-detail{display:flex;gap:8px;align-items:baseline;padding:0 12px 8px 34px;min-width:0}',
+    '.dsh-cg-detail-label{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary)}',
     '.dsh-cg-hits{flex:none;padding:1.5px 7px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}',
     '.dsh-cg-open{box-sizing:border-box;appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;min-height:28px;padding:0 10px;border:none;box-shadow:inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .14s ease,color .14s ease}',
     '@media (hover:hover){.dsh-cg-open:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}',
@@ -948,7 +988,7 @@ export function createSearchClient(React) {
   }
 
   /** What the global page shows when the reader comes back to it. */
-  const globalMemory = { query: '', scope: 'all', fields: DEFAULT_GLOBAL_FIELD_IDS.slice(), surface: 'all', order: 'time', offset: 0, result: null, status: 'idle', error: '', picked: '' }
+  const globalMemory = { query: '', scope: 'all', fields: DEFAULT_GLOBAL_FIELD_IDS.slice(), surface: 'all', order: 'time', offset: 0, response: null, picked: '' }
 
   /** Recent global queries, newest first; page memory only, never persisted. */
   const recentQueries = []
@@ -1204,7 +1244,7 @@ export function createSearchClient(React) {
   }
 
   function shortDate(value) {
-    return value.length === 10 ? value.slice(5) : value
+    return value.length === 10 && value.startsWith(new Date().getFullYear() + '-') ? value.slice(5) : value
   }
 
   /** Whether two windows are the same, so an unchanged load never re-runs a search. */
@@ -1212,8 +1252,7 @@ export function createSearchClient(React) {
     return a.since === b.since && a.until === b.until && a.turns === b.turns
   }
 
-  /** One-line description of the active window, shown next to both filter panels. */
-  function filtersSummary(t, filters) {
+  function filterPeriods(t, filters) {
     const parts = []
     if (filters.since !== '' || filters.until !== '') {
       parts.push(
@@ -1224,7 +1263,7 @@ export function createSearchClient(React) {
       )
     }
     if (filters.turns > 0) parts.push(t('filters.summary.turns', { count: filters.turns }))
-    return parts.length === 0 ? t('filters.summary.all') : parts.join(' · ')
+    return parts.length === 0 ? [t('filters.summary.all')] : parts
   }
 
   // #endregion
@@ -1387,16 +1426,10 @@ export function createSearchClient(React) {
 
   /** A window of the paragraph around its earliest keyword, with ellipses where it was cut. */
   function snippetOf(text, words) {
-    const lower = text.toLowerCase()
-    let anchor = -1
-    for (const word of words) {
-      const at = lower.indexOf(word)
-      if (at >= 0 && (anchor < 0 || at < anchor)) anchor = at
-    }
-    if (anchor < 0) anchor = 0
+    const anchor = Math.max(0, firstHitOffset(text, words))
     const start = Math.max(0, anchor - 30)
     const end = Math.min(text.length, anchor + 130)
-    let body = text.slice(start, end)
+    let body = sliceText(text, start, end)
     if (start > 0) body = '…' + body
     if (end < text.length) body = body + '…'
     return body
@@ -1405,13 +1438,14 @@ export function createSearchClient(React) {
   /** Split a snippet into plain runs and highlighted runs, merging overlapping keywords. */
   function segmentsOf(text, words) {
     const lower = text.toLowerCase()
+    const added = extraLowercaseUnits(text, lower)
     const ranges = []
     for (const word of words) {
       let from = 0
       while (ranges.length < 200) {
         const at = lower.indexOf(word, from)
         if (at < 0) break
-        ranges.push([at, at + word.length])
+        ranges.push([originalOffset(text, added, at), originalOffset(text, added, at + word.length, true)])
         from = at + word.length
       }
     }
@@ -1486,7 +1520,10 @@ export function createSearchClient(React) {
       if (roleOf(node) !== 'user') continue
       const content = textOfNode(node, 'user')
       if (content.text === '' && content.files.length === 0) continue
-      turnQuestions.set(located, previewLine(content.text === '' ? content.files.join(' ') : content.text))
+      turnQuestions.set(located, {
+        key: node.key, kind: content.text ? 'text' : 'file',
+        text: previewLine(content.text || content.files.join(' ')),
+      })
     }
     /* Paragraph numbers continue across every reply message of a Turn, like the Host corpus. */
     const turnOffsets = new Map()
@@ -1526,29 +1563,35 @@ export function createSearchClient(React) {
 
     // Plain exclusions narrow the matching paragraph. Directed exclusions span fields.
     const active = { clauses: matchingSearchClauses(fields, parsed, options) }
-    const words = [...new Set(active.clauses.flatMap(c => c.positives.map(term => term.text)))]
     for (const { node, role, turn, unit, field, numbered, base } of rows) {
       const textMatched = matchesTextForField(unit.text, active, field, options)
       const fileHits = unit.files.filter(name => matchesTextForField(name, active, 'file', options))
       if (!textMatched && fileHits.length === 0) continue
       if (matches >= MAX_RESULTS) { truncated = true; break }
+      const header = turnQuestions.get(turn)
       if (group === null || group.turn !== turn) {
-        group = { turn, question: turnQuestions.get(turn) || '', items: [] }
+        group = { turn, question: header?.text ?? '', questionWords: new Set(), items: [] }
         groups.push(group)
+      }
+      const fileWords = unit.files.map(name => fieldMatchWords('file', name, active.clauses, unqualifiedFields))
+      const words = textMatched ? fieldMatchWords(field, unit.text, active.clauses, unqualifiedFields)
+        : [...new Set(fileWords.flat())]
+      if (header?.key === node.key && header.kind === unit.kind) {
+        for (const word of words) group.questionWords.add(word)
       }
       group.items.push({
         id: node.key + ':' + unit.index,
         key: node.key, seq: messageSeq(node), turn, role,
         index: base + unit.index, localIndex: unit.index,
         kind: unit.kind, total: numbered,
-        anchor: unit.kind === 'file' ? fileHits[0] : unit.text.slice(0, PARAGRAPH_ANCHOR_CHARS),
+        anchor: unit.kind === 'file' ? fileHits[0] : sliceText(unit.text, 0, PARAGRAPH_ANCHOR_CHARS),
         hits: (textMatched ? countHits(unit.text, words) : 0) + fileHits.length,
-        textMatched, files: unit.files, matchedFiles: fileHits,
+        textMatched, files: unit.files, matchedFiles: fileHits, words, fileWords,
         segments: unit.kind === 'file' ? [] : segmentsOf(snippetOf(unit.text, words), words),
       })
       matches += 1
     }
-    return { groups, matches, truncated, words }
+    return { groups, matches, truncated }
   }
 
   /** The searchable units of one message: its text paragraphs, plus one file row when needed. */
@@ -1675,14 +1718,15 @@ export function createSearchClient(React) {
     while (text !== null && ranges.length < MAX_WORD_HITS) {
       const value = text.nodeValue || ''
       const lower = value.toLowerCase()
+      const added = extraLowercaseUnits(value, lower)
       for (const word of words) {
         let from = 0
         while (ranges.length < MAX_WORD_HITS) {
           const at = lower.indexOf(word, from)
           if (at < 0) break
           const range = document.createRange()
-          range.setStart(text, at)
-          range.setEnd(text, at + word.length)
+          range.setStart(text, originalOffset(value, added, at))
+          range.setEnd(text, originalOffset(value, added, at + word.length, true))
           ranges.push(range)
           from = at + word.length
         }
@@ -1851,27 +1895,34 @@ export function createSearchClient(React) {
 
   /** Paint every visible match in the conversation, so a search shows its hits without a click. */
   function highlightEverywhere(sessionId, results) {
-    const words = results.words || []
-    if (words.length === 0) return 0
     if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return 0
+    const byNode = new Map()
+    for (const group of results.groups) {
+      for (const item of group.items) {
+        if (!byNode.has(item.key)) byNode.set(item.key, new Set())
+        for (const word of item.words) byNode.get(item.key).add(word)
+      }
+    }
     let rows = []
     try {
-      const keys = new Set(results.groups.flatMap(group => group.items.map(item => item.key)))
       rows = Array.from(document.querySelectorAll('[data-conversation-session="' + CSS.escape(sessionId) + '"] [data-chat-node-key]'))
-        .filter(row => keys.has(row.dataset.chatNodeKey) && !row.closest('[data-sidebar-right-tab], [data-sidechat]'))
+        .filter(row => byNode.has(row.dataset.chatNodeKey) && !row.closest('[data-sidebar-right-tab], [data-sidechat]'))
     } catch (error) {
       return 0
     }
     const ranges = []
     for (const row of rows) {
       if (!row.getClientRects().length || row.closest('[hidden]')) continue
-      for (const range of wordRanges(row, words)) {
+      for (const range of wordRanges(row, [...byNode.get(row.dataset.chatNodeKey)])) {
         ranges.push(range)
         if (ranges.length >= 300) break
       }
       if (ranges.length >= 300) break
     }
-    if (ranges.length === 0) return 0
+    if (ranges.length === 0) {
+      clearNativeHighlight()
+      return 0
+    }
     return applyNativeHighlight(ranges) ? ranges.length : 0
   }
 
@@ -2120,8 +2171,9 @@ export function createSearchClient(React) {
       if (next < 0) break
       at = next
     }
-    const start = built.map[at]
-    const end = built.map[Math.min(built.map.length - 1, at + length - 1)]
+    const added = extraLowercaseUnits(built.text, lowered)
+    const start = built.map[originalOffset(built.text, added, at)]
+    const end = built.map[originalOffset(built.text, added, at + length, true) - 1]
     if (start === undefined || end === undefined) return null
     try {
       const range = document.createRange()
@@ -2387,7 +2439,7 @@ export function createSearchClient(React) {
     if (!row) return false
     cancelPendingJump()
     clearHighlight()
-    const anchor = row.textContent.trim().slice(0, PARAGRAPH_ANCHOR_CHARS)
+    const anchor = sliceText(row.textContent.trim(), 0, PARAGRAPH_ANCHOR_CHARS)
     return jumpToNode(sessionId, { key, anchor, occurrence: 0, treeTurn: true }, [], row)
   }
 
@@ -2766,7 +2818,7 @@ export function createSearchClient(React) {
 
   /** Ask the Host for one page of global results. */
   function fetchGlobalSearch(query, scope, signal, filters, offset, pageSize, revision, fields, surface, order, refresh) {
-    const body = { action: 'search', query, scope, surface, order, refresh }
+    const body = { action: 'search', query, scope, surface, order, refresh, matchSources: true }
     if (Array.isArray(fields)) body.fields = fields
     if (filters !== undefined) body.filters = filters
     if (typeof offset === 'number' && Number.isFinite(offset) && offset >= 0) body.offset = Math.floor(offset)
@@ -2802,6 +2854,7 @@ export function createSearchClient(React) {
   const INDEX_I18N = {
     zh: {
       indexReady: '索引就绪', indexUpdating: '索引更新中', indexFull: '容量已达上限', indexIdle: '待构建',
+      indexIncomplete: '索引未完整更新', indexFailed: '索引更新失败',
       indexUnlimited: '不限', indexLimitLabel: '上限', indexLimitAria: '索引容量上限（MiB）',
       indexBlankHint: '留空不限', indexSave: '保存', indexSaving: '保存中',
       indexUpdate: '更新索引', indexSaved: '已保存', indexMinErr: '请输入 ≥ 1 MiB，或留空不限',
@@ -2814,6 +2867,7 @@ export function createSearchClient(React) {
     },
     en: {
       indexReady: 'Ready', indexUpdating: 'Updating', indexFull: 'Limit reached', indexIdle: 'Not built',
+      indexIncomplete: 'Partially updated', indexFailed: 'Index update failed',
       indexUnlimited: 'Unlimited', indexLimitLabel: 'Limit', indexLimitAria: 'Index capacity limit in MiB',
       indexBlankHint: 'Blank = unlimited', indexSave: 'Save', indexSaving: 'Saving',
       indexUpdate: 'Update index', indexSaved: 'Saved', indexMinErr: 'Enter at least 1 MiB, or leave blank',
@@ -2848,6 +2902,13 @@ export function createSearchClient(React) {
   function isIndexFull(st) {
     return st?.error?.code === 'index-full'
   }
+  function indexIndicator(st, pending, failed, unreadable, built) {
+    if (pending) return ['active', 'indexUpdating']
+    if (isIndexFull(st)) return ['full', 'indexFull']
+    if (failed || st?.error) return ['err', 'indexFailed']
+    if (Number(unreadable ?? st?.unreadable) > 0) return ['warn', 'indexIncomplete']
+    return built ? ['ready', 'indexReady'] : ['', 'indexIdle']
+  }
   function formatIndexBytes(bytes) {
     if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '—'
     if (bytes === 0) return '0 MiB'
@@ -2872,8 +2933,8 @@ export function createSearchClient(React) {
     '.dsh-cg-icon-wrap{position:relative;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}',
     '.dsh-cg-index-marker{position:absolute;top:-1px;right:-1px;width:6px;height:6px;border-radius:999px;background:var(--dsh-cg-accent,#0284c7);box-shadow:0 0 0 1.5px var(--dsh-cg-surface,#fff);animation:dsh-cg-idx-pulse 1.5s ease-in-out infinite}',
     '.dsh-cg-storage-wrap{flex:none;width:100%;max-width:1080px;margin:0 auto;padding:12px 32px 0;box-sizing:border-box}',
-    '.dsh-cg-storage-bar{display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:8px 14px;min-height:44px;padding:8px 12px;box-sizing:border-box;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 13%,transparent);background:color-mix(in srgb,currentColor 3.5%,transparent);font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums}',
-    '.dsh-cg-storage-summary{display:flex;flex-wrap:nowrap;align-items:center;gap:6px 10px;flex:1;min-width:0;overflow:hidden}',
+    '.dsh-cg-storage-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;min-height:44px;padding:8px 12px;box-sizing:border-box;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 13%,transparent);background:color-mix(in srgb,currentColor 3.5%,transparent);font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums}',
+    '.dsh-cg-storage-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex:1 1 400px;min-width:0}',
     '.dsh-cg-storage-chip{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}',
     '.dsh-cg-storage-sep{opacity:.3;user-select:none}',
     '.dsh-cg-storage-panel{margin-top:8px;padding:12px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 13%,transparent);background:var(--dsw-alias-bg-layer-1,color-mix(in srgb,currentColor 3%,transparent));font-size:12px;font-variant-numeric:tabular-nums}',
@@ -2895,10 +2956,10 @@ export function createSearchClient(React) {
     '.dsh-cg-index-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}',
     '.dsh-cg-index-dot{width:6px;height:6px;border-radius:999px;flex-shrink:0;background:color-mix(in srgb,currentColor 35%,transparent)}',
     '.dsh-cg-index-dot--active{background:var(--dsh-cg-accent,#0284c7);animation:dsh-cg-idx-pulse 1.4s ease-in-out infinite}',
-    '.dsh-cg-index-dot--full{background:#d97706}.dsh-cg-index-dot--ready{background:#16a34a}.dsh-cg-index-dot--err{background:#dc2626}',
+    '.dsh-cg-index-dot--full,.dsh-cg-index-dot--warn{background:#d97706}.dsh-cg-index-dot--ready{background:#16a34a}.dsh-cg-index-dot--err{background:#dc2626}',
     '.dsh-cg-index-stat{font-weight:500;letter-spacing:-0.01em}',
     '.dsh-cg-index-size{opacity:.78;font-weight:400}',
-    '.dsh-cg-index-msg{font-size:11px;padding:1px 6px;border-radius:999px}',
+    '.dsh-cg-index-msg{box-sizing:border-box;max-width:100%;overflow-wrap:anywhere;font-size:11px;padding:1px 6px;border-radius:6px}',
     '.dsh-cg-index-msg--err{color:#dc2626;background:color-mix(in srgb,#dc2626 10%,transparent)}',
     '.dsh-cg-index-msg--ok{color:#15803d;background:color-mix(in srgb,#16a34a 11%,transparent)}',
     '.dsh-cg-index-actions{display:flex;flex-wrap:wrap;max-width:100%;align-items:center;gap:6px;flex:none}',
@@ -2948,11 +3009,40 @@ export function createSearchClient(React) {
     '.dsh-cg-stage-fill--tools{background:#7c3aed}',
     '.dsh-cg-tools-toggle{box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 8px;border-radius:var(--dsw-radius-sm,8px);border:1px solid color-mix(in srgb,currentColor 16%,transparent);font-size:11.5px;cursor:pointer;user-select:none;white-space:nowrap}',
     '.dsh-cg-tools-toggle input{margin:0;width:13px;height:13px;accent-color:var(--dsh-cg-accent,#0284c7);cursor:pointer}',
+    '.dsh-cg-tools-toggle:focus-within{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary));outline-offset:2px}',
+    '.dsh-cg-scope-warn .dsh-cg-link{color:var(--dsw-alias-brand-primary);text-decoration:underline;text-underline-offset:3px}',
     '@keyframes dsh-cg-idx-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.85)}}',
     '@media (prefers-reduced-motion:reduce){.dsh-cg-index-marker,.dsh-cg-index-dot,.dsh-cg-storage-wrap *{animation:none!important;transition:none!important}}',
-    '@media (max-width:760px){.dsh-cg-storage-wrap{padding:10px 16px 0}.dsh-cg-storage-bar{flex-wrap:wrap}.dsh-cg-storage-summary{flex-wrap:wrap;overflow:visible}.dsh-cg-index-actions{flex-wrap:wrap}.dsh-cg-storage-grid{grid-template-columns:1fr}}',
-    '@media (max-width:760px){.dsh-cg-page{overflow-y:auto}.dsh-cg-page .dsh-cg-body{flex:1 0 auto;overflow:visible}.dsh-cg-options select{min-height:32px}}',
+    '@media (max-width:760px){.dsh-cg-storage-wrap{padding:10px 16px 0}.dsh-cg-storage-grid{grid-template-columns:1fr}}',
+    '@media (max-width:760px),(max-height:620px){.dsh-cg-page{overflow-y:auto}.dsh-cg-page .dsh-cg-body{flex:1 0 auto;overflow:visible}}',
+    '@media (max-width:760px){.dsh-cg-options select{min-height:32px}}',
+    '@media (max-width:760px){',
+    '.dsh-cg-question-row{display:grid;grid-template-columns:auto minmax(0,1fr);row-gap:0}',
+    '.dsh-cg-question-toggle{display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:2px}',
+    '.dsh-cg-q-tag{overflow:hidden;text-overflow:ellipsis}',
+    '.dsh-cg-q-text{grid-area:2/1/3/-1;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
+    '.dsh-cg-question-row>.dsh-cg-hits{grid-column:2;justify-self:start;margin:0 0 4px 5px}',
+    '}',
     '@media (max-width:520px){.dsh-cg-index-actions{width:100%}.dsh-cg-index-input{width:70px}}',
+    '.dsh-cg-compact{display:none}',
+    '@media (max-width:760px){',
+    '.dsh-cg-head{align-items:center;gap:10px;padding-top:12px}',
+    '.dsh-cg-head .dsh-cg-sub,.dsh-cg-toast,.dsh-cg-body .dsh-cg-legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;padding:0;margin:0;border:0}',
+    '.dsh-cg-storage-wrap[data-folded="true"],.dsh-cg-bar[data-folded="true"]>:is(.dsh-cg-scopes,.dsh-filters){display:none}',
+    '.dsh-cg-compact{display:flex;align-items:center;gap:6px}',
+    'button.dsh-cg-compact{color:inherit;background:transparent;min-height:44px;font:inherit;font-size:13px;border:0;padding:4px 2px;border-radius:6px;text-align:start;cursor:pointer}',
+    'button.dsh-cg-compact:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4f6ef7);outline-offset:2px}',
+    'button.dsh-cg-compact:active,button.dsh-cg-compact:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+    '.dsh-cg-compact-label{flex:none;font-weight:500}',
+    '.dsh-cg-period{display:inline-block;max-width:100%;vertical-align:bottom}',
+    '.dsh-cg-compact-summary{flex:1;min-width:0;line-height:1.5;text-align:end;color:var(--dsw-alias-label-secondary);font-size:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}',
+    '.dsh-cg-bar[data-folded="true"]+.dsh-cg-body .dsh-cg-active-window{display:none}',
+    '.dsh-cg-bar[data-folded="true"]{padding-bottom:4px;gap:6px}',
+    '.dsh-cg-body .dsh-cg-stats{padding-top:6px}',
+    '.dsh-cg-body .dsh-cg-stats-actions{width:auto;margin-left:auto}',
+    '.dsh-cg-compact.dsh-cg-index-msg{margin:4px 16px 0;padding:6px 10px;border-radius:6px;overflow-wrap:anywhere}',
+    '.dsh-cg-bar[data-folded="true"]>.dsh-cg-options:not(:has(.dsh-cg-scope-warn)),.dsh-cg-bar[data-folded="true"]>.dsh-cg-options>:not(.dsh-cg-scope-warn){display:none}',
+    '}',
   ].join('')
 
 
@@ -2983,7 +3073,7 @@ export function createSearchClient(React) {
     return parts.slice(-2).join('/')
   }
 
-  /** Order sessions so conversation-text matches always precede title-only matches. */
+  /** Keep conversation-text matches ahead of session details in time order. */
   function prioritizeSessions(raw, order) {
     const list = Array.isArray(raw) ? raw : []
     const content = []
@@ -3067,7 +3157,7 @@ export function createSearchClient(React) {
       const key = resolveBranchPointAnchor(point, order, nodes)?.nodeKey
       if (!key) return null
       const node = nodes.get(key)
-      const anchor = nodeTextOf(node).slice(0, PARAGRAPH_ANCHOR_CHARS)
+      const anchor = sliceText(nodeTextOf(node), 0, PARAGRAPH_ANCHOR_CHARS)
       return { key, source: pending.kind === 'source-turn', side: pending.side, anchor, occurrence: 0 }
     }
     const key = pending.key ?? resolveSearchNode(order, nodes,
@@ -3493,7 +3583,7 @@ export function createSearchClient(React) {
     )
   }
 
-  /** The page's always-visible bar. */
+  /** Date and turn controls on the global page. */
   function filterBarWide(t, value, onChange) {
     return h(
       'div',
@@ -3551,6 +3641,25 @@ export function createSearchClient(React) {
     return h('span', { className: 'dsh-csearch-title' }, h(IconSearch, null), props.t('tab.title'))
   }
 
+  /** Keep uncommitted IME text in the input, out of searches and history. */
+  function useSearchField(query, commit) {
+    const [draft, setDraft] = useState(null)
+    const composing = draft !== null
+    const field = {
+      value: draft ?? query,
+      onCompositionStart: event => setDraft(event.target.value),
+      onCompositionEnd(event) {
+        setDraft(null)
+        if (event.target.value !== query) commit(event.target.value)
+      },
+      onChange(event) {
+        if (composing || event.nativeEvent?.isComposing) setDraft(event.target.value)
+        else commit(event.target.value, event.nativeEvent?.inputType)
+      },
+    }
+    return { field, composing }
+  }
+
   /** The search panel: input, history notice, and the grouped result list. */
   function SearchPanel(props) {
     const t = props.t
@@ -3570,7 +3679,7 @@ export function createSearchClient(React) {
     const [scope, setScope] = useState(() => panelPositions.get(sessionId)?.scope || 'all')
     /* The row that was opened last (or that a global jump landed on): both lists mark it the same. */
     const [selection, setSelection] = useState(() => panelPositions.get(sessionId)?.selection)
-    const [results, setResults] = useState(EMPTY_RESULTS)
+    const [response, setResponse] = useState(null)
     const [error, setError] = useState('')
     const [autoLoad, setAutoLoad] = useState(false)
     /* The result row waiting for older history; '' when nothing is being loaded. */
@@ -3582,6 +3691,18 @@ export function createSearchClient(React) {
     /* True while the query came from a global jump rather than from typing. */
     const mirrored = useRef(savedPosition.current?.mirrored ?? false)
     const changedFilters = useRef(Boolean(savedPosition.current?.filters))
+    const { field, composing } = useSearchField(query, next => {
+      mirrored.current = false
+      setSelection(null)
+      setLoadingTarget('')
+      pendingJumps.delete(sessionId)
+      setQuery(next)
+      storeQuery(sessionId, next)
+    })
+    // Streaming more text can reuse the current list. Editing its search cannot.
+    const searchKey = JSON.stringify([sessionId, query.trim(), scope, filters])
+    const current = !composing && response?.key === searchKey
+    const results = current ? response.value : EMPTY_RESULTS
 
     /* Focus the box when the header button opened (or re-revealed) this panel. */
     useEffect(() => {
@@ -3674,9 +3795,10 @@ export function createSearchClient(React) {
     /* Enter flushes the latest edit before navigating, even during the debounce. */
     const queuedSearch = useRef(null)
     useEffect(() => {
+      if (composing) return undefined
       const trimmed = query.trim()
       if (trimmed === '') {
-        setResults(EMPTY_RESULTS)
+        setResponse(null)
         setError('')
         return undefined
       }
@@ -3685,7 +3807,7 @@ export function createSearchClient(React) {
         queuedSearch.current = null
         try {
           const results = searchConversation(order, nodeStore, trimmed, filters, scope, mirrored.current)
-          setResults(results)
+          setResponse({ key: searchKey, value: results })
           setError('')
           /* Search itself marks the hits; clicking a result still narrows it to that paragraph. */
           if (inputRef.current?.getClientRects().length && !mirrored.current && !pendingJumps.has(sessionId)) {
@@ -3695,7 +3817,7 @@ export function createSearchClient(React) {
           return results
         } catch (failure) {
           console.error('[conversation-search] search failed', failure)
-          setResults(EMPTY_RESULTS)
+          setResponse({ key: searchKey, value: EMPTY_RESULTS })
           setError(String((failure && failure.message) || failure))
           return EMPTY_RESULTS
         }
@@ -3703,7 +3825,7 @@ export function createSearchClient(React) {
       queuedSearch.current = run
       const timer = setTimeout(run, SEARCH_DEBOUNCE_MS)
       return () => { clearTimeout(timer); queuedSearch.current = null }
-    }, [query, order, nodeStore, running, filters, scope])
+    }, [query, order, nodeStore, running, filters, scope, composing, searchKey])
 
     /* Typing never pages history: the conversation scrollport must stay where the reader left it.
        Only a pick whose row is outside the loaded window loads older pages (see onPick + the
@@ -3732,20 +3854,6 @@ export function createSearchClient(React) {
       return () => clearTimeout(timer)
     }, [autoLoad, hasMore, loadingOlder, requestOlder, t])
 
-    const onChange = useCallback(
-      (event) => {
-        const next = event.target.value
-        /* Typing takes the search back from the jump that mirrored it. */
-        mirrored.current = false
-        setSelection(null)
-        setLoadingTarget('')
-        pendingJumps.delete(sessionId)
-        setQuery(next)
-        storeQuery(sessionId, next)
-      },
-      [sessionId],
-    )
-
     const onClear = useCallback(() => {
       mirrored.current = false
       setSelection(null)
@@ -3758,7 +3866,6 @@ export function createSearchClient(React) {
     }, [sessionId])
 
     const items = useMemo(() => results.groups.flatMap(group => group.items), [results])
-    const words = results.words || []
     const picked = selection?.id ? items.find(item => item.id === selection.id) : items.find(item =>
       selection && item.turn === selection.turn && item.role === (selection.kind === 'question' ? 'user' : 'assistant') &&
       (item.seq === selection.seq || anchorMatches(item.anchor, selection.anchor)) &&
@@ -3769,14 +3876,14 @@ export function createSearchClient(React) {
       if (picked) bodyRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
     }, [sessionId, selection, picked, scope, filters, query])
 
-    const onPick = (item, hitWords = words) => {
+    const onPick = (item) => {
       if (!item) return
       setSelection(item)
       setLoadingTarget(item.id)
       setError('')
       navigation?.showChat(sessionId, true)
       requestJump(sessionId, {
-        ...item, kind: item.role === 'user' ? 'question' : 'paragraph', words: hitWords,
+        ...item, kind: item.role === 'user' ? 'question' : 'paragraph',
         onFinish: landed => {
           setLoadingTarget('')
           if (!landed) setError(t('global.jumpFailed'))
@@ -3787,10 +3894,10 @@ export function createSearchClient(React) {
       if (!query.trim()) return
       const latest = queuedSearch.current?.()
       const hits = latest ? latest.groups.flatMap(group => group.items) : items
-      onPick(nextMatch(hits, picked?.id, direction), latest?.words)
+      onPick(nextMatch(hits, picked?.id, direction))
     }
     const onKeyDown = event => {
-      if (event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return
+      if (composing || event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Enter') {
         event.preventDefault()
         move(event.shiftKey ? -1 : 1)
@@ -3811,7 +3918,9 @@ export function createSearchClient(React) {
     const showBanner = hasMore
 
     let body
-    if (query.trim() === '') {
+    if (composing || (query.trim() && !current)) {
+      body = h('div', { className: 'dsh-csearch-empty', role: 'status' }, t(composing ? 'global.composing' : 'global.loading'))
+    } else if (query.trim() === '') {
       body = h(
         'div',
         { className: 'dsh-csearch-hint' },
@@ -3819,6 +3928,8 @@ export function createSearchClient(React) {
         h('span', null, t('hint.body')),
         h('span', { className: 'dsh-csearch-build' }, BUILD),
       )
+    } else if (total === 0 && error) {
+      body = null
     } else if (total === 0) {
       body = h(
         'div',
@@ -3848,7 +3959,7 @@ export function createSearchClient(React) {
               h(
                 'span',
                 { className: 'dsh-csearch-question', title: group.question },
-                markSegments(segmentsOf(group.question === '' ? t('group.noQuestion') : group.question, words)),
+                markSegments(segmentsOf(group.question === '' ? t('group.noQuestion') : group.question, group.questionWords)),
               ),
             ),
             group.items.map((item) => {
@@ -3878,8 +3989,8 @@ export function createSearchClient(React) {
                   ? h(
                       'span',
                       { className: 'dsh-csearch-files' },
-                      item.files.map((name) =>
-                        h('span', { className: 'dsh-csearch-file', key: name, title: name }, markSegments(segmentsOf(name, words))),
+                      item.files.map((name, index) =>
+                        h('span', { className: 'dsh-csearch-file', key: name, title: name }, markSegments(segmentsOf(name, item.fileWords[index]))),
                       ),
                     )
                   : h('span', { className: 'dsh-csearch-snippet' }, markSegments(item.segments)),
@@ -3903,12 +4014,11 @@ export function createSearchClient(React) {
           h('input', {
             ref: inputRef,
             className: 'dsh-csearch-input',
-            value: query,
+            ...field,
             placeholder: t('placeholder'),
             spellCheck: false,
             autoComplete: 'off',
             'aria-label': t('placeholder'),
-            onChange,
             onKeyDown,
           }),
           items.length > 0 && h('span', { className: 'dsh-csearch-count', 'aria-live': 'polite' },
@@ -4049,6 +4159,7 @@ export function createSearchClient(React) {
     const sessionIndex = useSessions((snapshot) => snapshot.byId)
 
     const [query, setQuery] = useState(() => globalMemory.query)
+    const parsedInput = useMemo(() => parseSearchQuery(query), [query])
     const [scopeFields, setScopeFields] = useState(() => (Array.isArray(globalMemory.fields) ? globalMemory.fields.slice() : DEFAULT_GLOBAL_FIELD_IDS.slice()))
     const [surface, setSurface] = useState(globalMemory.surface)
     const [supportsSurfaces, setSupportsSurfaces] = useState(true)
@@ -4058,11 +4169,12 @@ export function createSearchClient(React) {
     const [storageStats, setStorageStats] = useState(null)
     const [storageLoading, setStorageLoading] = useState(false)
     const [storageOpen, setStorageOpen] = useState(() => globalMemory.storageOpen ?? false)
+    const [indexOpen, setIndexOpen] = useState(() => globalMemory.indexOpen ?? false)
+    const [filtersOpen, setFiltersOpen] = useState(() => globalMemory.filtersOpen ?? false)
     const [offset, setOffset] = useState(() => (typeof globalMemory.offset === 'number' && globalMemory.offset > 0 ? globalMemory.offset : 0))
-    const [status, setStatus] = useState(() => globalMemory.status)
-    const [result, setResult] = useState(() => globalMemory.result)
-    const [error, setError] = useState(() => globalMemory.error)
-    const [expanded, setExpanded] = useState(() => globalMemory.expanded ?? defaultOpen(globalMemory.result))
+    const [response, setResponse] = useState(() => globalMemory.response)
+    const [request, setRequest] = useState(null)
+    const [expanded, setExpanded] = useState(() => globalMemory.expanded ?? defaultOpen(response?.value ?? null))
     const [picked, setPicked] = useState(() => globalMemory.picked)
     const resume = useRef(globalMemory.position)
     const pageRef = useRef(null)
@@ -4076,26 +4188,30 @@ export function createSearchClient(React) {
     const [capNotice, setCapNotice] = useState('')
     const [capError, setCapError] = useState('')
     const [savingCap, setSavingCap] = useState(false)
-    const [savingTools, setSavingTools] = useState(false)
+    const [savingOption, setSavingOption] = useState(null)
     const [toolsEnabled, setToolsEnabled] = useState(false)
     const [outputsEnabled, setOutputsEnabled] = useState(false)
     const [stages, setStages] = useState(null)
     const [startingUpdate, setStartingUpdate] = useState(false)
+    const indexBusy = savingCap || savingOption !== null || startingUpdate
     const [pollSeq, setPollSeq] = useState(0)
     const capDirtyRef = useRef(false)
     const actionAbortRef = useRef(null)
     const storageAbortRef = useRef(null)
+    const outputToggleRef = useRef(null)
     const noticeTimerRef = useRef(null)
     const capInputId = useMemo(() => 'dsh-search-capacity-' + ++capacityInputSequence, [])
     const [includeDeleted, setIncludeDeleted] = useState(() => globalMemory.includeDeleted ?? false)
     const [revisionUpdated, setRevisionUpdated] = useState(false)
+    const [pageRestarted, setPageRestarted] = useState(false)
+    const revealPage = useRef(false)
     /* First-build progress, polled from the Host while the corpus is still being assembled. */
     const [build, setBuild] = useState(null)
     const [indexBuilt, setIndexBuilt] = useState(null)
     const coreActive = Boolean(stages?.core?.active === true || (build?.active === true && (!stages || build.stage === 'core')))
     const refreshing = !indexBuilt && (startingUpdate || coreActive)
     /* One-shot confirmation after the first build, then it disappears again. */
-    const [readyNotice, setReadyNotice] = useState(null)
+    const [readyNotice, setReadyNotice] = useState(false)
     /* The row whose jump is in flight: it spins in place, so feedback never depends on the overlay. */
     const [pendingRow, setPendingRow] = useState('')
     useEffect(() => onOpeningChange((snapshot) => {
@@ -4103,17 +4219,37 @@ export function createSearchClient(React) {
     }), [])
     const abortRef = useRef(null)
     const requestSeqRef = useRef(0)
-    const pageRevisionRef = useRef(
-      globalMemory.result !== null && typeof globalMemory.result.revision === 'number' ? globalMemory.result.revision : null,
-    )
+    const pageRevisionRef = useRef(response?.value?.revision ?? null)
     const inputRef = useRef(null)
     const bodyRef = useRef(null)
     const lastQuery = useRef(query)
-    const debouncedQueryRef = useRef(query)
+    const searchDue = useRef(0)
     const savedFilters = useRef(Boolean(globalMemory.filters))
+    const focusFirstResult = useRef(null)
+    const { field, composing } = useSearchField(query, (next, source) => {
+      setQuery(next)
+      globalMemory.query = next
+      resetPage()
+      if (source !== 'insertFromPaste' && source !== 'insertFromDrop') {
+        searchDue.current = performance.now() + GLOBAL_DEBOUNCE_MS
+      }
+    })
+    // Stop accepting actions on old rows and page buttons as soon as the search changes.
+    const trimmed = query.trim()
+    const outputSelected = scopeFields.includes('output')
+    const usesOutput = term => term.field === 'output' || (!term.field && outputSelected)
+    const searchesOutput = parsedInput.clauses.some(clause =>
+      clause.positives.some(usesOutput) || clause.negatives.some(usesOutput))
+    const waitingForOutput = searchesOutput && savingOption?.output === true
+    const searchKey = !trimmed || !scopeFields.length ? null
+      : JSON.stringify([trimmed, scopeFields, filters, includeDeleted, offset, surface, order, searchesOutput && outputsEnabled])
+    const result = !composing && !waitingForOutput && response?.key === searchKey ? response.value : null
+    const error = !waitingForOutput && request?.key === searchKey ? request.error : ''
+    const status = composing ? 'composing' : !searchKey ? 'idle' : waitingForOutput ? 'loading'
+      : error ? 'error' : request?.key === searchKey ? 'loading' : result ? 'ready' : 'pending'
     useLayoutEffect(() => {
-      Object.assign(globalMemory, { expanded, syntaxOpen, storageOpen, filters, includeDeleted })
-    }, [expanded, syntaxOpen, storageOpen, filters, includeDeleted])
+      Object.assign(globalMemory, { expanded, syntaxOpen, storageOpen, filters, includeDeleted, indexOpen, filtersOpen })
+    }, [expanded, syntaxOpen, storageOpen, filters, includeDeleted, indexOpen, filtersOpen])
     useLayoutEffect(() => {
       const body = bodyRef.current
       const page = pageRef.current
@@ -4227,6 +4363,7 @@ export function createSearchClient(React) {
     }
     function handleSaveCapacity(event) {
       event.preventDefault()
+      if (indexBusy) return
       const parsed = parseMibInput(capInput)
       if (!parsed.ok) { setCapNotice(''); setCapError(t('indexMinErr')); return }
       const c = startActionController()
@@ -4263,20 +4400,19 @@ export function createSearchClient(React) {
       const setEnabled = output ? setOutputsEnabled : setToolsEnabled
       const nextEnabled = event.target.checked === true
       const c = startActionController()
-      setSavingTools(true)
-      setEnabled(nextEnabled)
+      setSavingOption({ output, enabled: nextEnabled })
       setCapError('')
       saveIndexOptions(output ? 'includeOutputs' : 'includeTools', nextEnabled, c.signal).then(
         (st) => {
           if (c.signal.aborted) return
-          setSavingTools(false)
+          setSavingOption(null)
+          setEnabled(nextEnabled)
           const info = applyIndexStatus(st, false)
           if (info.next && info.next.active === true) setPollSeq((n) => n + 1)
         },
         (err) => {
           if (!c.signal.aborted) {
-            setSavingTools(false)
-            setEnabled(!nextEnabled)
+            setSavingOption(null)
             setCapError(String(err.message ?? err))
           }
         },
@@ -4288,12 +4424,18 @@ export function createSearchClient(React) {
     useEffect(() => {
       const previous = builtBefore.current
       builtBefore.current = indexBuilt
-      if (previous !== false || indexBuilt !== true) return undefined
-      const count = build !== null && typeof build.total === 'number' ? build.total : 0
-      setReadyNotice(t('global.ready', { count }))
-      const timer = setTimeout(() => setReadyNotice(null), 4000)
+      if (startingUpdate || indexStatus?.error || indexStatus?.unreadable > 0 || result?.coverage?.unreadable > 0) {
+        setReadyNotice(false)
+      } else if (previous === false && indexBuilt === true) {
+        setReadyNotice(true)
+      }
+    }, [indexBuilt, startingUpdate, indexStatus, result?.coverage?.unreadable])
+
+    useEffect(() => {
+      if (!readyNotice) return undefined
+      const timer = setTimeout(() => setReadyNotice(false), 4000)
       return () => clearTimeout(timer)
-    }, [indexBuilt, build, t])
+    }, [readyNotice])
 
     const refreshStorageStats = useCallback((externalSignal) => {
       let signal = externalSignal
@@ -4338,40 +4480,46 @@ export function createSearchClient(React) {
     }, [activityKey, offset, query])
 
     useEffect(() => {
-      if (refreshing || indexError) return undefined
-      const trimmed = query.trim()
-      const queryChanged = debouncedQueryRef.current !== query
-      debouncedQueryRef.current = query
+      if (composing || refreshing || indexError || waitingForOutput) return undefined
       if (abortRef.current !== null) {
         abortRef.current.abort()
         abortRef.current = null
       }
       const reqId = ++requestSeqRef.current
-      if (trimmed === '' || scopeFields.length === 0) {
+      if (!searchKey) {
         pageRevisionRef.current = null
         setRevisionUpdated(false)
-        setStatus('idle')
-        setResult(null)
-        setError('')
-        globalMemory.status = 'idle'
-        globalMemory.result = null
-        globalMemory.key = null
-        globalMemory.error = ''
+        setRequest(null)
+        setResponse(null)
+        globalMemory.response = null
         globalMemory.offset = 0
         return undefined
       }
-      const key = JSON.stringify([trimmed, scopeFields, filters, includeDeleted, offset, surface, order])
-      const sameSearch = key === globalMemory.key
+      const sameSearch = searchKey === globalMemory.response?.key
       const controller = new AbortController()
       abortRef.current = controller
-      const delay = queryChanged ? GLOBAL_DEBOUNCE_MS : 0
+      // An index refresh must neither flush nor restart the typing delay.
+      const delay = Math.max(0, searchDue.current - performance.now())
       const timer = setTimeout(() => {
         if (controller.signal.aborted || reqId !== requestSeqRef.current) return
-        setStatus('loading')
+        setRequest({ key: searchKey, error: '' })
+        const last = globalMemory.response?.value
         fetchGlobalSearch(trimmed, scope, controller.signal, { ...filters, includeDeleted }, offset, DEFAULT_PAGE_SIZE, pageRevisionRef.current, scopeFields, surface, order, needsRefresh.current).then(
           (value) => {
             if (controller.signal.aborted || reqId !== requestSeqRef.current) return
             if (offset === 0) needsRefresh.current = false
+            // An offset only refers to the original order. Never present a
+            // disappeared last page as an empty search, even on an older host.
+            const reordered = (offset > 0 || revealPage.current) && last?.pageOrder && last.pageOrder !== value.pageOrder
+            if (offset > 0 && (reordered || value.sessions?.length === 0)) {
+              resetPage()
+              revealPage.current = true
+              setPageRestarted(true)
+              setResponse(null)
+              globalMemory.response = null
+              return
+            }
+            if (offset > 0 || reordered) setPageRestarted(Boolean(reordered))
             /* Track index revision across pages so an index rebuild mid-pagination is visible. */
             const nextRevision = value !== null && typeof value.revision === 'number' ? value.revision : null
             if (offset === 0) {
@@ -4389,14 +4537,10 @@ export function createSearchClient(React) {
               recordRecent(trimmed)
             }
             setRecent(recentQueries.slice())
-            setResult(value)
-            setStatus('ready')
-            setError('')
-            if (!sameSearch) setExpanded(defaultOpen(value))
-            globalMemory.key = key
-            globalMemory.result = value
-            globalMemory.status = 'ready'
-            globalMemory.error = ''
+            globalMemory.response = { key: searchKey, value }
+            setResponse(globalMemory.response)
+            setRequest(null)
+            if (!sameSearch || !last?.sessions?.length) setExpanded(defaultOpen(value))
             globalMemory.offset = offset
           },
           (failure) => {
@@ -4405,10 +4549,7 @@ export function createSearchClient(React) {
               failure !== null && typeof failure === 'object' && typeof failure.message === 'string'
                 ? failure.message
                 : String(failure)
-            setStatus('error')
-            setError(message)
-            globalMemory.status = 'error'
-            globalMemory.error = message
+            setRequest({ key: searchKey, error: message || t('global.error') })
           },
         )
       }, delay)
@@ -4416,7 +4557,7 @@ export function createSearchClient(React) {
         clearTimeout(timer)
         controller.abort()
       }
-    }, [query, scope, scopeFields, tick, filters, offset, refreshing, indexError, includeDeleted, surface, order, outputsEnabled])
+    }, [query, scope, scopeFields, tick, filters, offset, refreshing, indexError, includeDeleted, surface, order, waitingForOutput, composing, searchKey])
 
     /* Highlight the words the RESULTS matched, not what is being typed right now: typing must
        not rebuild the whole tree while the next request is in flight. */
@@ -4429,6 +4570,9 @@ export function createSearchClient(React) {
     }, [result])
 
     const resetPage = useCallback(() => {
+      searchDue.current = 0
+      focusFirstResult.current = null
+      revealPage.current = false
       resume.current = null
       globalMemory.position = null
       globalMemory.picked = ''
@@ -4437,17 +4581,8 @@ export function createSearchClient(React) {
       if (bodyRef.current) bodyRef.current.scrollTop = 0
       globalMemory.offset = 0
       setRevisionUpdated(false)
+      setPageRestarted(false)
     }, [])
-
-    const onChange = useCallback(
-      (event) => {
-        const next = event.target.value
-        setQuery(next)
-        globalMemory.query = next
-        resetPage()
-      },
-      [resetPage],
-    )
 
     const applyScopeFields = useCallback(
       (nextFields) => {
@@ -4479,12 +4614,25 @@ export function createSearchClient(React) {
       applyScopeFields(inverted)
     }, [scopeFields, applyScopeFields])
 
-    const chooseScope = useCallback(
-      (id) => {
-        applyScopeFields(fieldsFromLegacyScope(id))
-      },
-      [applyScopeFields],
-    )
+    function recoverScope() {
+      // Explicit qualifiers select their own fields. Widening the default set
+      // can only help a search that also contains unqualified words.
+      if (scopeFields.length && !parsedInput.clauses.some(clause =>
+        clause.positives.some(term => !term.field))) return null
+      const missing = DEFAULT_GLOBAL_FIELD_IDS.filter(id =>
+        !scopeFields.includes(id) && (id !== 'session' || surface === 'all'))
+      if (!missing.length) return null
+      const labels = missing.map(id => t('global.field.' + id))
+      const label = !scopeFields.length ? t('global.useDefaults')
+        : missing.length === 1 ? t('global.widenField', { field: labels[0] }) : t('global.widen')
+      return h('button', {
+        type: 'button', className: 'dsh-cg-submit dsh-cg-recover', title: labels.join(' · '),
+        onClick: () => {
+          applyScopeFields([...scopeFields, ...missing])
+          inputRef.current?.focus()
+        },
+      }, label)
+    }
 
     const insertSyntaxExample = useCallback(
       (snippet) => {
@@ -4508,13 +4656,15 @@ export function createSearchClient(React) {
     )
 
     const submit = useCallback(() => {
+      if (composing || status === 'loading') return
       if (query.trim() === '') {
         const input = inputRef.current
         if (input !== null && typeof input.focus === 'function') input.focus()
         return
       }
+      searchDue.current = 0
       setTick((value) => value + 1)
-    }, [query])
+    }, [query, composing, status])
 
     /* The window is a preference: debounce the write so typing a date or a count is cheap. */
     const filtersRef = useRef(filters)
@@ -4661,14 +4811,28 @@ export function createSearchClient(React) {
       }
     }, [])
 
+    useLayoutEffect(() => {
+      if (!focusFirstResult.current || status === 'pending' || status === 'loading') return
+      if (status === 'ready' && focusFirstResult.current === searchKey && document.activeElement === inputRef.current) {
+        moveRowFocus(bodyRef.current, 'first')
+      }
+      focusFirstResult.current = null
+    }, [status, searchKey])
+
     const onKeyDown = useCallback(
       (event) => {
-        if (event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return
+        if (composing || event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return
         if (event.key === 'Enter') {
           event.preventDefault()
           submit()
         }
         if (event.key === 'ArrowDown') {
+          if (!result && (status === 'pending' || status === 'loading')) {
+            event.preventDefault()
+            focusFirstResult.current = searchKey
+            if (status === 'pending') submit()
+            return
+          }
           if (moveRowFocus(bodyRef.current, 1)) {
             event.preventDefault()
             return
@@ -4681,7 +4845,7 @@ export function createSearchClient(React) {
           resetPage()
         }
       },
-      [query, submit, resetPage],
+      [query, submit, resetPage, composing, status, searchKey, result],
     )
 
     const toggle = useCallback((key) => {
@@ -4726,7 +4890,7 @@ export function createSearchClient(React) {
           {
             seq: question.seq,
             kind: 'question',
-            words: session.highlightWords ?? resultWords,
+            words: question.highlightWords ?? session.highlightWords ?? resultWords,
             anchor: question.anchor,
             turn: question.number,
             logicalTurn: question.logicalTurn,
@@ -4749,7 +4913,7 @@ export function createSearchClient(React) {
           {
             seq: paragraph.seq,
             kind: 'paragraph',
-            words: session.highlightWords ?? resultWords,
+            words: paragraph.highlightWords ?? paragraph.fileWords?.flat() ?? session.highlightWords ?? resultWords,
             anchor: paragraph.anchor,
             paragraph: paragraph.anchor,
             index: paragraph.index,
@@ -4806,7 +4970,8 @@ export function createSearchClient(React) {
       const extraField = paragraph.kind === 'summary' || paragraph.kind === 'output'
       const traceOnly = paragraph.surface && (extraField || paragraph.surface !== 'current' || errorOnly)
       const editedFile = fileOnly && paragraph.edited === true
-      const segments = segmentsOf(typeof paragraph.text === 'string' ? paragraph.text : '', session.highlightWords ?? resultWords)
+      const words = paragraph.highlightWords ?? session.highlightWords ?? resultWords
+      const segments = segmentsOf(typeof paragraph.text === 'string' ? paragraph.text : '', words)
       return h(
         'button',
         {
@@ -4842,7 +5007,7 @@ export function createSearchClient(React) {
               { className: 'dsh-cg-files' },
               files.map((name, idx) => {
                 const fullPath = filePaths[idx] || name
-                return h('span', { className: 'dsh-cg-file', 'data-kind': 'out', key: name + ':' + idx, title: fullPath }, markSegments(segmentsOf(name, session.highlightWords ?? resultWords)))
+                return h('span', { className: 'dsh-cg-file', 'data-kind': 'out', key: name + ':' + idx, title: fullPath }, markSegments(segmentsOf(name, paragraph.fileWords?.[idx] ?? words)))
               }),
             )
           : h('span', { className: 'dsh-cg-snippet' }, markSegments(segments)),
@@ -4855,7 +5020,7 @@ export function createSearchClient(React) {
       const open = expanded.has(openKey)
       const paragraphs = Array.isArray(question.paragraphs) ? question.paragraphs : []
       const inputFiles = Array.isArray(question.inputFiles) ? question.inputFiles : []
-      const hidden = typeof question.paragraphTotal === 'number' ? question.paragraphTotal - paragraphs.length : 0
+      const hidden = question.omittedMatches ?? 0
       const expandable = paragraphs.length > 0
       const traceOnly = question.surface && question.surface !== 'current'
       const label = h('span', { className: 'dsh-cg-q-tag' }, t('global.question.label', { number: question.logicalTurn ?? question.number }),
@@ -4863,7 +5028,7 @@ export function createSearchClient(React) {
       const text = h(
         'span',
         { className: 'dsh-cg-q-text', title: question.text },
-        markSegments(segmentsOf(question.text === '' ? t('global.question.empty') : question.text, session.highlightWords ?? resultWords)),
+        markSegments(segmentsOf(question.text === '' ? t('global.question.empty') : question.text, question.highlightWords ?? session.highlightWords ?? resultWords)),
       )
       const head = h('button', {
         type: 'button', className: 'dsh-cg-question-toggle', 'data-csearch-row': '',
@@ -4898,12 +5063,12 @@ export function createSearchClient(React) {
               h(
                 'span',
                 { className: 'dsh-cg-files' },
-                inputFiles.map((name) =>
+                inputFiles.map((name, idx) =>
                   h(
                     'span',
                     { className: 'dsh-cg-file', 'data-kind': 'in', key: name, title: t('global.file.input') + ': ' + name },
                     t('global.file.input') + ': ',
-                    markSegments(segmentsOf(name, session.highlightWords ?? resultWords)),
+                    markSegments(segmentsOf(name, question.fileWords?.[idx] ?? session.highlightWords ?? resultWords)),
                   ),
                 ),
               ),
@@ -4921,7 +5086,17 @@ export function createSearchClient(React) {
       const path = displayPath(session.cwd)
       const questions = Array.isArray(session.questions) ? session.questions : []
       const canExpand = questions.length > 0
-      let hits = session.matched ? 1 : 0
+      const words = session.highlightWords ?? resultWords
+      const { title: titleWords, note: noteWords, tag: tagWords } = session.fieldWords ?? { title: session.matched ? words : [] }
+      const note = noteWords?.length ? session.noteMatch : ''
+      const tags = tagWords?.length ? session.tagMatches : []
+      const details = Boolean(note || tags.length)
+      const titleHit = titleWords.length > 0
+      const headline = titleHit ? markSegments(segmentsOf(title, titleWords)) : title
+      const detailRow = (label, text, highlights) => h('div', { className: 'dsh-cg-detail' },
+        h('span', { className: 'dsh-cg-detail-label' }, t(label)),
+        h('span', { className: 'dsh-cg-snippet', title: text }, markSegments(segmentsOf(text, highlights))))
+      let hits = Number(titleHit) + Number(Boolean(note)) + tags.length + (session.omittedHits ?? 0)
       let snippetCount = 0
       for (const question of questions) {
         if (question.matched) hits += 1
@@ -4935,67 +5110,73 @@ export function createSearchClient(React) {
           className: canExpand ? 'dsh-cg-session' : 'dsh-cg-session dsh-cg-session--title-only',
           key: session.id,
           'data-open': open ? 'true' : 'false',
-          'data-match-kind': canExpand ? 'content' : 'title',
+          'data-match-kind': canExpand ? 'content' : details ? 'metadata' : titleHit ? 'title' : 'filter',
         },
         h(
           'div',
-          { className: 'dsh-cg-session-top' },
-          canExpand
-            ? h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-cg-toggle',
-                  'data-csearch-row': '',
-                  'aria-expanded': open,
-                  title: open ? t('collapse') : t('expand'),
-                  onClick: () => toggle(openKey),
-                },
-                pendingRow === 's:' + session.id
-                  ? spinner('sm')
-                  : h(IconCaret, { className: 'dsh-cg-caret', open }),
-                h('span', { className: 'dsh-cg-session-title', title }, markSegments(segmentsOf(title, session.highlightWords ?? resultWords))),
-              )
-            : h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-cg-toggle',
-                  'data-csearch-row': '',
-                  title: t('global.session.open'),
-                  'aria-current': picked === openKey ? 'true' : undefined,
-                  disabled: session.deleted === true,
-                  onClick: () => openSession(session),
-                },
-                pendingRow === 's:' + session.id ? spinner('sm') : h('span', { className: 'dsh-cg-caret-space' }),
-                h('span', { className: 'dsh-cg-session-title', title }, markSegments(segmentsOf(title, session.highlightWords ?? resultWords))),
-              ),
-          session.origin === 'side' ? h('span', { className: 'dsh-cg-kind-pill', title: session.parentSession }, '侧聊') : null,
-          !canExpand && session.matched
-            ? h('span', { className: 'dsh-cg-kind-pill dsh-cg-kind-pill--title' }, t('global.badge.titleOnly'))
-            : null,
-          hits > 0 ? h('span', { className: 'dsh-cg-hits' }, t('global.resultCount', { count: hits })) : null,
-          session.deleted
-            ? h('span', { className: 'dsh-cg-kind-pill' }, t('global.deleted'))
-            : h('button', { type: 'button', className: 'dsh-cg-open', 'aria-current': canExpand && picked === openKey ? 'true' : undefined, onClick: () => openSession(session) }, t('open')),
-        ),
-        h(
-          'div',
-          { className: 'dsh-cg-session-sub' },
-          path === '' ? null : h('span', { className: 'dsh-cg-path', title: session.cwd }, path),
-          path === '' ? null : h('span', { className: 'dsh-cg-dot' }),
+          { className: 'dsh-cg-session-heading' },
           h(
-            'span',
-            null,
-            t('global.session.counts', { questions: session.questionTotal, paragraphs: session.paragraphTotal }),
+            'div',
+            { className: 'dsh-cg-session-top' },
+            canExpand
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-cg-toggle',
+                    'data-csearch-row': '',
+                    'aria-expanded': open,
+                    title: open ? t('collapse') : t('expand'),
+                    onClick: () => toggle(openKey),
+                  },
+                  pendingRow === 's:' + session.id
+                    ? spinner('sm')
+                    : h(IconCaret, { className: 'dsh-cg-caret', open }),
+                  h('span', { className: 'dsh-cg-session-title', title }, headline),
+                )
+              : h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-cg-toggle',
+                    'data-csearch-row': '',
+                    title: t('global.session.open'),
+                    'aria-current': picked === openKey ? 'true' : undefined,
+                    disabled: session.deleted === true,
+                    onClick: () => openSession(session),
+                  },
+                  pendingRow === 's:' + session.id ? spinner('sm') : h('span', { className: 'dsh-cg-caret-space' }),
+                  h('span', { className: 'dsh-cg-session-title', title }, headline),
+                ),
+            session.origin === 'side' ? h('span', { className: 'dsh-cg-kind-pill', title: session.parentSession }, '侧聊') : null,
+            !canExpand && titleHit && !details
+              ? h('span', { className: 'dsh-cg-kind-pill dsh-cg-kind-pill--title' }, t('global.badge.titleOnly'))
+              : null,
+            hits > 0 ? h('span', { className: 'dsh-cg-hits' }, t('global.resultCount', { count: hits })) : null,
+            session.deleted
+              ? h('span', { className: 'dsh-cg-kind-pill dsh-cg-deleted' }, t('global.deleted'))
+              : h('button', { type: 'button', className: 'dsh-cg-open', 'aria-current': canExpand && picked === openKey ? 'true' : undefined, onClick: () => openSession(session) }, t('open')),
           ),
-          canExpand && (questions.length > 0 || snippetCount > 0)
-            ? h('span', { className: 'dsh-cg-dot' })
-            : null,
-          canExpand && (questions.length > 0 || snippetCount > 0)
-            ? h('span', null, t('global.matchSummary', { turns: questions.length, snippets: snippetCount }))
-            : null,
+          h(
+            'div',
+            { className: 'dsh-cg-session-sub' },
+            path === '' ? null : h('span', { className: 'dsh-cg-path', title: session.cwd }, h('bdi', { dir: 'ltr' }, path)),
+            path === '' ? null : h('span', { className: 'dsh-cg-dot' }),
+            h(
+              'span',
+              null,
+              t('global.session.counts', { questions: session.questionTotal, paragraphs: session.paragraphTotal }),
+            ),
+            canExpand && (questions.length > 0 || snippetCount > 0)
+              ? h('span', { className: 'dsh-cg-dot' })
+              : null,
+            canExpand && (questions.length > 0 || snippetCount > 0)
+              ? h('span', null, t('global.matchSummary', { turns: questions.length, snippets: snippetCount }))
+              : null,
+          ),
         ),
+        note ? detailRow('global.field.note', note, noteWords) : null,
+        tags.length ? detailRow('global.field.tag', tags.join(' · '), tagWords) : null,
         open && canExpand ? h('div', { className: 'dsh-cg-questions' }, questions.map((question) => questionBlock(session, question))) : null,
       )
     }
@@ -5022,11 +5203,23 @@ export function createSearchClient(React) {
     const currentPage = Math.floor(activeOffset / effectivePageSize) + 1
     const totalPages = Math.max(currentPage, Math.ceil(Math.max(totalMatches, pageTo) / effectivePageSize))
 
+    useLayoutEffect(() => {
+      if (!revealPage.current || status !== 'ready' || result?.offset !== offset) return
+      revealPage.current = false
+      const body = bodyRef.current
+      const page = pageRef.current
+      if (!body || !page) return
+      // Narrow layouts scroll the page itself, wide layouts only the results.
+      body.scrollTop = 0
+      if (getComputedStyle(page).overflowY === 'auto') page.scrollTop = body.offsetTop
+      if (document.activeElement === document.body || body.contains(document.activeElement)) {
+        body.querySelector('[data-csearch-row]:not(:disabled)')?.focus({ preventScroll: true })
+      }
+    }, [offset, result, status])
     const scrollBodyTop = useCallback(() => {
       globalMemory.picked = ''
       setPicked('')
-      const el = bodyRef.current
-      if (el !== null && typeof el.scrollTop === 'number') el.scrollTop = 0
+      revealPage.current = true
     }, [])
     const goPrevPage = useCallback(() => {
       if (status === 'loading' || activeOffset <= 0) return
@@ -5051,7 +5244,8 @@ export function createSearchClient(React) {
         const isTitleOnly = !Array.isArray(session.questions) || session.questions.length === 0
         if (result.order !== 'relevance' && isTitleOnly && !sepInserted && contentCount > 0 && titleOnlyCount > 0) {
           sepInserted = true
-          items.push(h('div', { className: 'dsh-cg-section-sep', key: 'sep:title-only' }, t('global.section.titleOnly')))
+          const details = sessions.some(s => !s.questions?.length && (s.noteMatch || s.tagMatches?.length))
+          items.push(h('div', { className: 'dsh-cg-section-sep', key: 'sep:title-only' }, t(details ? 'global.section.details' : 'global.section.titleOnly')))
         }
         items.push(sessionBlock(session))
       }
@@ -5084,6 +5278,7 @@ export function createSearchClient(React) {
     /* Building the first index replaces the whole workspace: there is nothing useful to type
        into yet. A refresh keeps the results in place and only borrows the header for progress. */
     const building = build !== null && build.active === true
+    const [indexDot, indexLabel] = indexIndicator(indexStatus, building || startingUpdate, indexError, coverage?.unreadable, indexBuilt)
     /* Before the first status answer we do not know whether an index exists, so start in the
        building shape instead of flashing the idle page (and its hint) for one frame. */
     const indexUnknown = indexBuilt === null && build === null
@@ -5140,10 +5335,12 @@ export function createSearchClient(React) {
         ? (() => {
             const indexed = Number(coverage.indexed) || 0
             const total = Number(coverage.total) || indexed
-            const unreadable = Number(coverage.unreadable) || 0
+            const retained = Number(coverage.retained) || 0
+            const unreadable = Math.max(0, (Number(coverage.unreadable) || 0) - retained)
             const limited = Number(coverage.limited) || 0
-            const hasWarn = unreadable > 0 || limited > 0
-            const titleText = t('global.coverage.title', { indexed, total, unreadable, limited })
+            const hasWarn = unreadable > 0 || limited > 0 || retained > 0
+            const warning = retained ? t('global.coverage.retained', { count: retained }) : ''
+            const titleText = [t('global.coverage.title', { indexed, total, unreadable, limited }), warning].filter(Boolean).join(' · ')
             return h(
               'span',
               {
@@ -5156,6 +5353,7 @@ export function createSearchClient(React) {
               unreadable > 0
                 ? h('span', { className: 'dsh-cg-coverage-flag' }, t('global.coverage.unreadable', { count: unreadable }))
                 : null,
+              retained > 0 ? h('span', { className: 'dsh-cg-coverage-flag', role: 'status' }, warning) : null,
               limited > 0
                 ? h('span', { className: 'dsh-cg-coverage-flag' }, t('global.coverage.limited', { count: limited }))
                 : null,
@@ -5202,8 +5400,31 @@ export function createSearchClient(React) {
         )
       : null
 
+    const outputOff = !waitingForOutput && !outputsEnabled && (searchesOutput || (!trimmed && outputSelected))
+    const outputRequired = outputOff && parsedInput.clauses.length > 0 && parsedInput.clauses.every(clause =>
+      clause.positives.some(term => term.field === 'output' ||
+        (!term.field && scopeFields.length === 1 && scopeFields[0] === 'output')))
+    const showOutputState = outputRequired && result && !sessions.length && !coverage?.unreadable && !coverage?.limited
+    const widerScope = showOutputState ? recoverScope() : null
+    const outputSettings = outputOff && h('button', {
+      type: 'button', className: showOutputState && !widerScope ? 'dsh-cg-submit dsh-cg-recover' : 'dsh-cg-link',
+      'aria-controls': capInputId + '-output', disabled: indexBusy || indexStatus === null,
+      onClick: () => {
+        setIndexOpen(true)
+        requestAnimationFrame(() => {
+          outputToggleRef.current?.focus({ preventScroll: true })
+          outputToggleRef.current?.scrollIntoView({ block: 'nearest' })
+        })
+      },
+    }, t('global.outputSettings'))
+
     let body
-    if (query.trim() === '' || status === 'idle') {
+    if (composing) {
+      body = h('div', { className: 'dsh-cg-state', role: 'status' }, t('global.composing'))
+    } else if (scopeFields.length === 0) {
+      body = h('div', { className: 'dsh-cg-state', role: 'status' },
+        h('strong', null, t('scope.noneHint')), recoverScope())
+    } else if (status === 'idle') {
       body = h(
         'div',
         { className: 'dsh-cg-state' },
@@ -5232,18 +5453,32 @@ export function createSearchClient(React) {
       body = h(
         'div',
         { className: 'dsh-cg-state', role: 'status', 'aria-live': 'polite' },
-        h('div', { className: 'dsh-cg-state dsh-cg-state--row' }, spinner(), h('span', null, t('global.loading'))),
+        h('div', { className: 'dsh-cg-state dsh-cg-state--row' }, spinner(), h('span', null, t(waitingForOutput ? 'indexSaving' : 'global.loading'))),
         buildBar,
       )
+    } else if (showOutputState) {
+      body = h('div', { className: 'dsh-cg-state', role: 'status' },
+        h('strong', null, t('global.outputOff')),
+        h('span', null, t('global.outputTip')),
+        widerScope,
+        outputSettings)
+    } else if (sessions.length === 0 && (coverage?.unreadable > 0 || coverage?.limited > 0)) {
+      const canRetry = coverage.unreadable > 0 && !isIndexFull(indexStatus)
+      body = h('div', { className: 'dsh-cg-state', role: 'status' },
+        h('strong', null, t('global.partialEmpty')),
+        h('span', null, t(coverage.unreadable > 0 ? 'global.partialBody' : 'global.limitedBody')),
+        canRetry ? h('button', {
+          type: 'button', className: 'dsh-cg-submit dsh-cg-recover',
+          disabled: building || indexBusy || indexStatus === null,
+          onClick: handleManualUpdate,
+        }, t(building || startingUpdate ? 'indexUpdating' : 'global.partialRetry')) : null)
     } else if (sessions.length === 0) {
       body = h(
         'div',
         { className: 'dsh-cg-state', role: 'status' },
         h('strong', null, t('global.empty')),
         h('span', null, t('global.emptyBody')),
-        scope === 'all'
-          ? null
-          : h('button', { type: 'button', className: 'dsh-cg-submit', onClick: () => chooseScope('all') }, t('global.widen')),
+        recoverScope(),
       )
     } else {
       body = h(
@@ -5269,6 +5504,17 @@ export function createSearchClient(React) {
       ? Math.min(100, Math.round((indexBytes / indexStatus.maxBytes) * 100))
       : null
     const topWorkspaces = storageStats && Array.isArray(storageStats.workspaces) ? storageStats.workspaces.slice(0, 5) : []
+    const selectedFields = scopeFields.join() === DEFAULT_GLOBAL_FIELD_IDS.join()
+      ? t('global.defaultFields')
+      : GLOBAL_SCOPE_FIELDS.filter(option => scopeFields.includes(option.id)).map(option => t(option.label)).join(' · ')
+    const periods = filterPeriods(t, {
+      ...filters, since: parsedInput.since || filters.since, until: parsedInput.until || filters.until,
+    })
+    const optionSummary = [
+      supportsSurfaces && surface !== 'all' && t('global.' + surface),
+      order !== 'time' && t('global.' + order),
+      includeDeleted && t('global.includeDeleted'),
+    ].filter(Boolean)
     const syntaxExamples = [
       { code: '"exact phrase"', desc: '精确短语' },
       { code: '发布 AND 回滚', desc: '同时包含' },
@@ -5279,6 +5525,8 @@ export function createSearchClient(React) {
       { code: 'error:timeout', desc: '按报错信息' },
       { code: 'summary:部署', desc: t('global.field.summary') },
       { code: 'output:warning', desc: t('global.field.output') },
+      { code: 'note:复核', desc: t('global.field.note') },
+      { code: 'tag:项目', desc: t('global.field.tag') },
       { code: 'is:side', desc: '仅侧聊' },
       { code: 'title:搜索', desc: '按会话标题' },
       { code: 'q:输入', desc: '按用户输入' },
@@ -5291,9 +5539,10 @@ export function createSearchClient(React) {
     return h(
       'div',
       { className: 'dsh-cg-page', ref: pageRef },
-      readyNotice === null
+      !readyNotice || indexDot !== 'ready' || typeof indexStatus?.sessions !== 'number'
         ? null
-        : h('div', { className: 'dsh-cg-toast', role: 'status', 'aria-live': 'polite' }, readyNotice),
+        : h('div', { className: 'dsh-cg-toast', role: 'status', 'aria-live': 'polite' },
+            t('global.ready', { count: coverage?.indexed ?? indexStatus.sessions })),
       h(
         'div',
         { className: 'dsh-cg-head' },
@@ -5303,10 +5552,25 @@ export function createSearchClient(React) {
           h('h1', { className: 'dsh-cg-title' }, t('global.title')),
           h('p', { className: 'dsh-cg-sub' }, t('global.subtitle')),
         ),
+        h('button', {
+          type: 'button', className: 'dsh-cg-compact dsh-cg-index-toggle',
+          'aria-expanded': indexOpen, 'aria-controls': capInputId + '-settings',
+          'aria-label': t('global.indexSettings') + ' · ' + t(indexLabel),
+          onClick: () => setIndexOpen(open => !open),
+        },
+        h('span', { className: 'dsh-cg-index-dot dsh-cg-index-dot--' + indexDot, 'aria-hidden': 'true' }),
+        t(indexLabel),
+        h(IconCaret, { className: 'dsh-cg-caret', open: indexOpen })),
       ),
+      !indexOpen && (capError || capNotice)
+        ? h('div', {
+            className: 'dsh-cg-compact dsh-cg-index-msg dsh-cg-index-msg--' + (capError ? 'err' : 'ok'),
+            role: capError ? 'alert' : 'status',
+          }, capError || capNotice)
+        : null,
       h(
         'section',
-        { className: 'dsh-cg-storage-wrap', 'aria-label': t('spacePanelTitle') },
+        { className: 'dsh-cg-storage-wrap', id: capInputId + '-settings', 'data-folded': !indexOpen, 'aria-label': t('spacePanelTitle') },
         h(
           'div',
           { className: 'dsh-cg-storage-bar' },
@@ -5317,10 +5581,10 @@ export function createSearchClient(React) {
               'span',
               { className: 'dsh-cg-storage-chip' },
               h('span', {
-                className: 'dsh-cg-index-dot ' + (building || startingUpdate ? 'dsh-cg-index-dot--active' : capError ? 'dsh-cg-index-dot--err' : isIndexFull(indexStatus) ? 'dsh-cg-index-dot--full' : indexBuilt ? 'dsh-cg-index-dot--ready' : ''),
+                className: 'dsh-cg-index-dot ' + (indexDot ? 'dsh-cg-index-dot--' + indexDot : ''),
                 'aria-hidden': 'true',
               }),
-              h('span', { className: 'dsh-cg-index-stat' }, building || startingUpdate ? t('indexUpdating') : isIndexFull(indexStatus) ? t('indexFull') : indexBuilt ? t('indexReady') : t('indexIdle')),
+              h('span', { className: 'dsh-cg-index-stat' }, t(indexLabel)),
               h('span', { className: 'dsh-cg-index-size' }, indexStatus ? (formatIndexBytes(indexStatus.dbBytes) + ' / ' + (indexStatus.maxBytes === null ? t('indexUnlimited') : formatIndexBytes(indexStatus.maxBytes))) : '—'),
             ),
             h('span', { className: 'dsh-cg-storage-sep', 'aria-hidden': 'true' }, '·'),
@@ -5350,15 +5614,18 @@ export function createSearchClient(React) {
               { className: 'dsh-cg-tools-toggle', title: t('indexToolsToggleTip') },
               h('input', {
                 type: 'checkbox',
-                checked: toolsEnabled,
-                disabled: savingTools || indexStatus === null,
+                checked: savingOption?.output === false ? savingOption.enabled : toolsEnabled,
+                disabled: indexBusy || indexStatus === null,
                 onChange: handleToggleTools,
               }),
               h('span', null, t('indexToolsToggle')),
             ),
             h('label', { className: 'dsh-cg-tools-toggle', title: t('global.outputTip') },
               h('input', {
-                type: 'checkbox', checked: outputsEnabled, disabled: savingTools || indexStatus === null,
+                type: 'checkbox', id: capInputId + '-output', ref: outputToggleRef,
+                checked: savingOption?.output === true ? savingOption.enabled : outputsEnabled,
+                disabled: indexBusy || indexStatus === null,
+                'aria-description': t('global.outputTip'),
                 onChange: event => handleToggleTools(event, true),
               }),
               h('span', null, t('global.outputIndex')),
@@ -5378,7 +5645,7 @@ export function createSearchClient(React) {
               {
                 type: 'button',
                 className: 'dsh-cg-index-btn dsh-cg-index-btn--primary',
-                disabled: building || startingUpdate || savingCap || indexStatus === null,
+                disabled: building || indexBusy || indexStatus === null,
                 onClick: () => { handleManualUpdate(); refreshStorageStats() },
               },
               t('indexUpdate'),
@@ -5430,12 +5697,12 @@ export function createSearchClient(React) {
                       h('input', {
                         id: capInputId, className: 'dsh-cg-index-input', type: 'number', inputMode: 'numeric', min: 1, step: 'any',
                         value: capInput, placeholder: t('indexBlankHint'), title: t('indexBlankHint'),
-                        'aria-label': t('indexLimitAria'), disabled: savingCap || building || startingUpdate,
+                        'aria-label': t('indexLimitAria'), disabled: indexBusy || building,
                         onChange: (e) => { capDirtyRef.current = true; setCapError(''); setCapNotice(''); setCapInput(e.target.value) },
                       }),
                       h('span', { className: 'dsh-cg-index-unit', 'aria-hidden': 'true' }, 'MiB'),
                     ),
-                    h('button', { type: 'submit', className: 'dsh-cg-index-btn', disabled: building || startingUpdate || savingCap || indexStatus === null }, t(savingCap ? 'indexSaving' : 'indexSave')),
+                    h('button', { type: 'submit', className: 'dsh-cg-index-btn', disabled: building || indexBusy || indexStatus === null }, t(savingCap ? 'indexSaving' : 'indexSave')),
                   ),
                 ),
                 h(
@@ -5493,7 +5760,7 @@ export function createSearchClient(React) {
       ),
       h(
         'div',
-        { className: 'dsh-cg-bar' },
+        { className: 'dsh-cg-bar', 'data-folded': !filtersOpen },
         h(
           'div',
           { className: 'dsh-cg-row' },
@@ -5504,14 +5771,14 @@ export function createSearchClient(React) {
             h('input', {
               ref: inputRef,
               className: 'dsh-cg-input',
-              value: query,
+              ...field,
               placeholder: t('global.placeholder'),
               spellCheck: false,
               autoComplete: 'off',
               autoFocus: !resume.current,
               'aria-label': t('global.placeholder'),
               disabled: false,
-              onChange,
+              onBlur: () => { focusFirstResult.current = null },
               onKeyDown,
             }),
             query === ''
@@ -5539,7 +5806,7 @@ export function createSearchClient(React) {
             {
               type: 'button',
               className: 'dsh-cg-submit',
-              disabled: firstBuild || status === 'loading' || scopeFields.length === 0,
+              disabled: firstBuild || composing || status === 'loading' || scopeFields.length === 0,
               onClick: submit,
             },
             h(IconSearch, { size: 14 }),
@@ -5582,6 +5849,16 @@ export function createSearchClient(React) {
               ),
             )
           : null,
+        h('button', {
+          type: 'button', className: 'dsh-cg-compact dsh-cg-filter-toggle',
+          'aria-expanded': filtersOpen, onClick: () => setFiltersOpen(open => !open),
+        },
+        h('span', { className: 'dsh-cg-compact-label' }, t('filters.label')),
+        h('span', { className: 'dsh-cg-compact-summary' }, selectedFields || t('scope.none'),
+          periods.map(part => h('span', { key: part, className: 'dsh-cg-period' }, ' · ' + part)),
+          h('span', { className: 'dsh-cg-summary-options' },
+            optionSummary.map(part => h('span', { key: part, className: 'dsh-cg-period' }, ' · ' + part)))),
+        h(IconCaret, { className: 'dsh-cg-caret', open: filtersOpen })),
         h(
           'div',
           { className: 'dsh-cg-scopes', role: 'group', 'aria-label': t('global.scope.label') },
@@ -5648,8 +5925,9 @@ export function createSearchClient(React) {
               saveFilters({ ...filters, includeDeleted: event.target.checked })
             } }),
             ' ', t('global.includeDeleted')),
-          !outputsEnabled && (scopeFields.includes('output') || result?.coverage?.outputDisabled)
-            ? h('span', { className: 'dsh-cg-scope-warn', role: 'status' }, t('global.outputOff')) : null,
+          outputOff && !showOutputState
+            ? h('span', { className: 'dsh-cg-scope-warn', role: 'status' }, t('global.outputOff'), outputSettings)
+            : null,
         ),
       ),
       h(
@@ -5661,6 +5939,7 @@ export function createSearchClient(React) {
           : h(
               'div',
               { className: 'dsh-cg-stats', 'aria-live': 'polite' },
+              pageRestarted ? h('span', { className: 'dsh-cg-coverage-flag', role: 'status' }, t('global.pageRestarted')) : null,
               stats === null
                 ? null
                 : h(
@@ -5682,15 +5961,15 @@ export function createSearchClient(React) {
               debugEnabled() && stats !== null
                 ? h('span', { className: 'dsh-cg-stats-text' }, `build ${stats.buildMs || 0}ms · match ${stats.matchMs || 0}ms · jump ${jumpTiming.lastMs}ms`)
                 : null,
-              h('span', { className: 'dsh-cg-stats-text' }, t('global.scopeHint.' + scope)),
-              h('span', { className: 'dsh-cg-stats-text' }, filtersSummary(t, filters)),
+              h('span', { className: 'dsh-cg-stats-text' }, t('global.scopeHint.' + (!parsedInput.empty && !parsedInput.clauses.length ? 'filterOnly' : scope))),
+              h('span', { className: 'dsh-cg-stats-text dsh-cg-active-window' }, periods.join(' · ')),
               status === 'loading' && !refreshing
                 ? h('span', { className: 'dsh-cg-pulse' }, spinner('sm'), t('global.loading'))
                 : null,
               stats !== null && stats.truncated && !showPager
                 ? h('span', { className: 'dsh-cg-stats-text' }, t('global.truncated', { count: stats.sessions }))
                 : null,
-              sessions.length === 0
+              contentCount === 0
                 ? null
                 : h(
                     'span',
@@ -5699,7 +5978,7 @@ export function createSearchClient(React) {
                     h('button', { type: 'button', className: 'dsh-cg-link', onClick: collapseAll }, t('collapseAll')),
                   ),
             ),
-        stats === null || sessions.length === 0 ? null : h('div', { className: 'dsh-cg-legend' }, t('global.legend')),
+        stats === null || contentCount === 0 ? null : h('div', { className: 'dsh-cg-legend' }, t('global.legend')),
         indexError
           ? h('div', { className: 'dsh-cg-state', role: 'alert' },
               h('strong', null, t('global.error')),

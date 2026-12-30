@@ -1,5 +1,6 @@
 import { createDiskIndex, MIN_INDEX_BYTES } from './disk-index.js'
-import { ftsClauseWords, matchingSearchClauses, matchesTextForField, parseSearchQuery } from './query-syntax.js'
+import { fieldMatchWords, ftsClauseWords, matchingSearchClauses, matchesTextForField, parseSearchQuery } from './query-syntax.js'
+import { firstHitOffset, sliceText } from './text-offsets.js'
 import { actionGroup } from '../tools.js'
 import { normalizeWorkspacePath } from '../manager/client/logic.js'
 import { mainDirectory, workspaceLookup } from '../manager/compat/workspaces.js'
@@ -266,7 +267,7 @@ async function sidebarSearch(query, index, raw, archivedSessionIds = []) {
         seq: match.seq, turn: question.turn,
         ...(question.logicalTurn != null && { logicalTurn: question.logicalTurn }),
         kind: isInput ? 'question' : 'paragraph',
-        anchor: match.text.slice(0, ANCHOR_CHARS),
+        anchor: sliceText(match.text, 0, ANCHOR_CHARS),
         ...(!isInput && { index: question.paragraphs.slice(0, question.paragraphs.indexOf(match) + 1).filter(p => p.kind === 'text').length }),
       }
       items.push({ sessionId: entry.id, ...(entry.origin === 'side' ? { origin: 'side', parentSession: entry.parentSession } : {}),
@@ -316,6 +317,7 @@ async function executeSearch(index, recent, filters, responseCache, readMetadata
     ? Math.min(payload.pageSize, MAX_RESULT_SESSIONS)
     : DEFAULT_RESULT_SESSIONS
   const parsed = parseSearchQuery(query)
+  const matchSources = payload.matchSources === true && !payload.agent
   const fieldName = field => field === 'session' ? 'title' : field
   const defaultFileSearch = spec.file
   const unqualifiedFields = Object.keys(spec).filter(field => spec[field]).map(fieldName)
@@ -337,7 +339,7 @@ async function executeSearch(index, recent, filters, responseCache, readMetadata
   const { progress, stages, coreReady, toolsEnabled, outputsEnabled, error: indexError } = await index.status()
   const outputDisabled = !!spec.output && !outputsEnabled
   if (outputDisabled) spec.output = false
-  const partial = (progress.active && !coreReady) || indexError !== null
+  const partial = (progress.active && !coreReady) || indexError !== null || snapshot.unreadable > 0
   /* An identical search inside the TTL reuses the folded result; the index version keys it. */
   const metadataKey = metadata.size ? createHash('sha256').update(JSON.stringify([...metadata])).digest('hex') : ''
   // Resolve membership at query time. Moving a workspace does not invalidate
@@ -352,16 +354,21 @@ async function executeSearch(index, recent, filters, responseCache, readMetadata
     const w = owner(entry.id, entry.cwd)
     return { id: w?.id, path: mainDirectory(registry, w) ?? (registry.resolveBySession ? '' : entry.cwd) }
   } : undefined
-  const cacheKey = JSON.stringify([revision, snapshot.cacheEpoch, workspaceKey, progress.active, progress.done, query, scope, fields, surface, order, outputsEnabled, active, pageSize, metadataKey])
+  const cacheKey = JSON.stringify([revision, snapshot.cacheEpoch, workspaceKey, progress.active, progress.done, query, scope, fields, surface, order, outputsEnabled, active, pageSize, metadataKey, matchSources])
   let cached = responseCache.get(cacheKey)
   const fresh = cached === undefined || Date.now() - cached.at >= RESPONSE_TTL_MS
   if (fresh) {
-    const metadataOnly = !spec.session && !spec.question && !spec.paragraph && !spec.file && !spec.error && !spec.summary && !spec.output && (spec.note || spec.tag)
-      && parsed.clauses.length > 0 && parsed.clauses.every(clause => clause.positives.length > 0)
     const scanTerms = ftsClauseWords(parsed)
     const metadataIds = [...metadata].filter(([, fields]) => metadataCouldMatch(fields, parsed)).map(([id]) => id)
+    // Every OR branch must require a note or tag before we can skip the body
+    // scan. For dense matches, per-ID lookups can cost more than scanning.
+    const onlyMetadataFields = !spec.session && !spec.question && !spec.paragraph && !spec.file && !spec.error && !spec.summary && !spec.output
+    const metadataOnly = (spec.note || spec.tag) && parsed.clauses.length > 0 && (onlyMetadataFields
+      ? parsed.clauses.every(clause => clause.positives.length > 0)
+      : metadataIds.length * 2 <= snapshot.indexed && parsed.clauses.every(clause =>
+          clause.positives.some(term => term.field === 'note' || term.field === 'tag')))
     const candidates = snapshot.scan(scanTerms, active.includeDeleted, undefined, metadataIds, metadataOnly)
-    cached = { at: Date.now(), snapshot, pending: searchCorpus(candidates, query, scope, spec, parsed, started, active, pageSize, metadata, surface, order, membership, unqualifiedFields, defaultFileSearch) }
+    cached = { at: Date.now(), snapshot, pending: searchCorpus(candidates, query, scope, spec, parsed, started, active, pageSize, metadata, surface, order, membership, unqualifiedFields, defaultFileSearch, matchSources) }
     responseCache.set(cacheKey, cached)
     if (responseCache.size > MAX_RESPONSE_CACHE) {
       responseCache.delete(responseCache.keys().next().value)
@@ -375,10 +382,15 @@ async function executeSearch(index, recent, filters, responseCache, readMetadata
     throw error
   }
   const totalMatches = base.ids.length
+  // A note edit can change the order without changing the index revision.
+  // Share the ordered ID digest across pages of the same cached ranking.
+  if (!payload.agent && totalMatches > pageSize) {
+    cached.pageOrder ??= createHash('sha256').update(JSON.stringify(base.ids)).digest('base64url')
+  }
   let sessions = base.sessions
   if (offset > 0 || order === 'relevance') {
     const pageIds = base.ids.slice(offset, offset + pageSize)
-    const page = await searchCorpus(cached.snapshot.scan([], active.includeDeleted, pageIds), query, scope, spec, parsed, started, active, pageSize, metadata, surface, 'time', membership, unqualifiedFields, defaultFileSearch)
+    const page = await searchCorpus(cached.snapshot.scan([], active.includeDeleted, pageIds), query, scope, spec, parsed, started, active, pageSize, metadata, surface, 'time', membership, unqualifiedFields, defaultFileSearch, matchSources)
     const rows = new Map(page.sessions.map(row => [row.id, row]))
     sessions = pageIds.map(id => rows.get(id)).filter(Boolean)
   }
@@ -390,13 +402,15 @@ async function executeSearch(index, recent, filters, responseCache, readMetadata
     highlightWords: parsed.highlightWords,
     sessions,
     totalMatches,
+    ...(!payload.agent && cached.pageOrder ? { pageOrder: cached.pageOrder } : {}),
     nextOffset: offset + pageSize < totalMatches ? offset + pageSize : null,
     offset,
     pageSize,
     revision,
     coverage: {
       ...base.coverage, indexed: snapshot.indexed,
-      total: Math.max(snapshot.indexed + snapshot.unreadable, progress.total),
+      total: Math.max(snapshot.indexed + snapshot.unreadable - (snapshot.retained || 0), progress.total),
+      ...(snapshot.retained ? { retained: snapshot.retained } : {}),
       unreadable: snapshot.unreadable, partial, progress, stages, coreReady, toolsEnabled, outputsEnabled, outputDisabled, ...(indexError ? { error: indexError } : {}),
     },
     stats: {
@@ -1579,17 +1593,46 @@ function countHits(text, words) {
   return total
 }
 
-/** A window of `text` around its earliest keyword. */
-function snippetOf(text, words, budget) {
-  const lower = text.toLowerCase()
-  let anchor = -1
-  for (const word of words) {
-    const at = lower.indexOf(word)
-    if (at >= 0 && (anchor < 0 || at < anchor)) anchor = at
+function fileMatchWords(files, paths, clauses, unqualifiedFields) {
+  return files.map(name => {
+    const hits = new Set(fieldMatchWords('file', name, clauses, unqualifiedFields))
+    for (const path of paths ?? []) {
+      if (basename(path) !== name) continue
+      for (const word of fieldMatchWords('file', path, clauses, unqualifiedFields)) hits.add(word)
+    }
+    return [...hits]
+  })
+}
+
+function sessionMatchSources(title, note, tags, clauses, unqualifiedFields) {
+  const wordsFor = (field, text) => fieldMatchWords(field, text, clauses, unqualifiedFields)
+  const fieldWords = { title: wordsFor('title', title) }
+  const result = { matched: fieldWords.title.length > 0, fieldWords }
+  const noteWords = wordsFor('note', note)
+  if (noteWords.length) {
+    fieldWords.note = noteWords
+    result.noteMatch = snippetOf(note, noteWords, SNIPPET_CHARS, 12)
   }
-  if (anchor < 0) anchor = 0
-  const start = Math.max(0, anchor - Math.floor(budget / 4))
-  const end = Math.min(text.length, start + budget)
+  const tagWords = new Set()
+  for (const tag of tags ?? []) {
+    const words = wordsFor('tag', tag)
+    if (!words.length) continue
+    for (const word of words) tagWords.add(word)
+    result.tagMatches ??= []
+    result.tagMatches.push(tag)
+  }
+  if (tagWords.size) fieldWords.tag = [...tagWords]
+  return result
+}
+
+/** A window of `text` around its earliest keyword. */
+function snippetOf(text, words, budget, lead = Math.floor(budget / 4)) {
+  const anchor = Math.max(0, firstHitOffset(text, words))
+  // Offsets are UTF-16 units. Keep both slice boundaries between characters.
+  let start = Math.max(0, anchor - lead)
+  if (text.codePointAt(start - 1) > 0xffff) start--
+  let end = Math.min(text.length, start + budget)
+  if (text.codePointAt(end - 1) > 0xffff) end--
   const sliced = text.slice(start, end)
   return `${start > 0 ? '…' : ''}${sliced}${end < text.length ? '…' : ''}`
 }
@@ -1617,7 +1660,7 @@ function emptyResult(query, scope, started) {
  * Every returned Session keeps only the questions and paragraphs that matched (plus the
  * containers needed to place them), each flagged with which layer actually hit the keywords.
  */
-async function searchCorpus(corpus, query, scope, spec, originalParsed, started, filters, pageSize, metadata, surface, order, membership, unqualifiedFields, defaultFileSearch) {
+async function searchCorpus(corpus, query, scope, spec, originalParsed, started, filters, pageSize, metadata, surface, order, membership, unqualifiedFields, defaultFileSearch, matchSources) {
   const matchStarted = Date.now()
   const effSince = originalParsed.since !== '' ? originalParsed.since : filters.since
   const effUntil = originalParsed.until !== '' ? originalParsed.until : filters.until
@@ -1690,14 +1733,16 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
       const rowOptions = { unqualifiedFields, partial: true }
       const titleMatched = Boolean(spec.session && (filterOnlyQuery ? true : matchesTextForField(entry.title, parsed, 'title', rowOptions)))
       const meta = metadata.get(entry.id)
-      const fieldsMatched = {}
-      if (meta?.note && matchesTextForField(meta.note, parsed, 'note', rowOptions)) {
-        fieldsMatched.noteMatch = snippetOf(meta.note, words, SNIPPET_CHARS)
-      }
+      const noteMatched = meta?.note && matchesTextForField(meta.note, parsed, 'note', rowOptions)
       const tagMatches = meta?.tag?.filter(tag => matchesTextForField(tag, parsed, 'tag', rowOptions))
-      if (tagMatches?.length) fieldsMatched.tagMatches = tagMatches
-      const hasMetadataMatch = Boolean(fieldsMatched.noteMatch || fieldsMatched.tagMatches?.length)
+      const hasMetadataMatch = Boolean(noteMatched || tagMatches?.length)
+      // The relevance pass uses the existing score. Only the display pass
+      // needs to attribute each keyword to its own excerpt.
+      const showRowSources = matchSources && order === 'time' && contentPage.length < pageSize
+      const splitWords = showRowSources && (clauses.length > 1 ||
+        (words.length > 1 && clauses[0].positives.some(term => term.field !== null)))
       const questions = []
+      let omittedHits = 0
       for (const question of (hasTurnScope && !filterOnlyQuery ? entry.questions : [])) {
         if (question.turn < minTurn) continue
         if (!inWindow(question.time, sinceMs, untilMs)) continue
@@ -1712,6 +1757,8 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
           : undefined
         const matchedPart = partTextHit !== undefined ? partTextHit : partFileHit
         const questionMatched = matchedPart !== undefined
+        const omittedTurn = questions.length >= MAX_RESULT_QUESTIONS
+        if (showRowSources && omittedTurn && questionMatched) omittedHits++
         /* Input files are display metadata: keep them for every scope, match them only for question/file scope. */
         const questionFiles = []
         for (const part of parts) {
@@ -1720,7 +1767,7 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
         /* A jump targets the user message that actually matched, not simply the first one. */
         const anchorPart = matchedPart !== undefined ? matchedPart : parts[0]
         const anchorText = anchorPart === undefined ? '' : anchorPart.text
-        const anchor = anchorText !== '' ? anchorText.slice(0, ANCHOR_CHARS) : anchorPart === undefined ? '' : anchorPart.files[0] || ''
+        const anchor = anchorText !== '' ? sliceText(anchorText, 0, ANCHOR_CHARS) : anchorPart === undefined ? '' : anchorPart.files[0] || ''
         const questionSeq = anchorPart === undefined ? question.seq : anchorPart.seq
         const matchedFiles = matchedPart !== undefined && (spec.question || spec.file) ? matchesFiles(matchedPart.files, parsed, [], rowOptions) : []
         const paragraphs = []
@@ -1742,6 +1789,10 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
           const fileHits = spec.file && isFile ? matchesFiles(paragraph.files, parsed, paragraph.filePaths, fileOptions) : []
           if (!textMatched && fileHits.length === 0) continue
           paragraphCount += 1
+          const paragraphWords = splitWords && textMatched
+            ? fieldMatchWords(field, paragraph.text, clauses, unqualifiedFields) : words
+          const hits = (textMatched ? countHits(paragraph.text, paragraphWords) : 0) + fileHits.length
+          if (showRowSources && (omittedTurn || paragraphs.length >= MAX_RESULT_PARAGRAPHS)) omittedHits += hits || 1
           paragraphs.push({
             seq: paragraph.seq,
             index: isText ? paragraphIndex : 0,
@@ -1749,9 +1800,12 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
             turn: questionNumber,
             kind: paragraph.kind,
             ...(isFile && paragraph.edited ? { edited: true } : {}),
-            text: isFile ? '' : snippetOf(paragraph.text, words, SNIPPET_CHARS),
-            anchor: isFile ? paragraph.files[0] || '' : paragraph.text.slice(0, ANCHOR_CHARS),
-            hits: (textMatched ? countHits(paragraph.text, words) : 0) + fileHits.length,
+            text: isFile ? '' : snippetOf(paragraph.text, paragraphWords, SNIPPET_CHARS),
+            ...(paragraphWords !== words ? { highlightWords: paragraphWords } : {}),
+            ...(showRowSources && isFile
+              ? { fileWords: fileMatchWords(paragraph.files, paragraph.filePaths, clauses, fileOptions.unqualifiedFields) } : {}),
+            anchor: isFile ? paragraph.files[0] || '' : sliceText(paragraph.text, 0, ANCHOR_CHARS),
+            hits,
             matched: true,
             textMatched: !!textMatched,
             outputFiles: paragraph.files,
@@ -1761,18 +1815,25 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
         }
         if (!questionMatched && paragraphs.length === 0) continue
         if (paragraphs.length > MAX_RESULT_PARAGRAPHS) truncated = true
+        const questionWords = !showRowSources ? words : !partTextHit ? []
+          : splitWords ? fieldMatchWords('question', anchorText, clauses, unqualifiedFields) : words
         questions.push({
           seq: questionSeq,
           surface: anchorPart?.surface,
           number: questionNumber,
           ...(question.logicalTurn != null && { logicalTurn: question.logicalTurn }),
           anchor,
-          text: anchorText === '' ? '' : snippetOf(anchorText, words, QUESTION_CHARS),
+          text: anchorText === '' ? '' : snippetOf(anchorText, questionWords, QUESTION_CHARS),
+          ...(questionWords !== words ? { highlightWords: questionWords } : {}),
+          ...(showRowSources && questionFiles.length
+            ? { fileWords: fileMatchWords(questionFiles, [], clauses, unqualifiedFields) } : {}),
           matched: questionMatched,
           textMatched: partTextHit !== undefined,
           inputFiles: questionFiles,
           matchedFiles,
           paragraphTotal: paragraphTotal,
+          ...(matchSources && paragraphs.length > MAX_RESULT_PARAGRAPHS
+            ? { omittedMatches: paragraphs.length - MAX_RESULT_PARAGRAPHS } : {}),
           paragraphs: paragraphs.slice(0, MAX_RESULT_PARAGRAPHS),
         })
         questionCount += 1
@@ -1805,9 +1866,15 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
         cwd: entry.cwd,
         ...(project?.id ? { workspaceId: project.id } : {}),
         createdAt: entry.createdAt,
-        matched: titleMatched,
-        ...fieldsMatched,
+        ...(matchSources
+          ? sessionMatchSources(titleMatched && entry.title, noteMatched && meta.note, tagMatches, clauses, unqualifiedFields)
+          : {
+              matched: titleMatched,
+              ...(noteMatched ? { noteMatch: snippetOf(meta.note, words, SNIPPET_CHARS) } : {}),
+              ...(tagMatches?.length ? { tagMatches } : {}),
+            }),
         questionTotal: entry.questions.length,
+        ...(omittedHits ? { omittedHits } : {}),
         paragraphTotal: entry.questions.reduce((sum, question) => sum + question.paragraphs.length, 0),
         questions: questions.slice(0, MAX_RESULT_QUESTIONS),
       })

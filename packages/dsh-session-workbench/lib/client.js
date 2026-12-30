@@ -16356,7 +16356,7 @@ function useWorkbenchUpdater() {
     try {
       const data = await apiJson(UPDATER_ROUTES.STATUS, "GET");
       if (data && data.ok) {
-        const loadingClient = data.state === UPDATER_STATE.INSTALLED && !data.restartRequired && true && data.currentVersion !== "2.3.4";
+        const loadingClient = data.state === UPDATER_STATE.INSTALLED && !data.restartRequired && true && data.currentVersion !== "2.3.5";
         setStatus(loadingClient ? { ...data, state: UPDATER_STATE.INSTALLING } : data);
         setReqError(null);
         if (data.state === UPDATER_STATE.DOWNLOADING || data.state === UPDATER_STATE.INSTALLING || data.state === UPDATER_STATE.INSTALLED) {
@@ -16525,7 +16525,7 @@ function UpdaterTrigger({ updater }) {
     {
       type: "button",
       className: cls,
-      "data-client-version": true ? "2.3.4" : void 0,
+      "data-client-version": true ? "2.3.5" : void 0,
       disabled: state === UPDATER_STATE.CHECKING,
       "aria-expanded": open,
       title: "\u624B\u52A8\u4ECE GitHub Releases \u68C0\u67E5\u3001\u4E0B\u8F7D\u5E76\u5B89\u88C5\u66F4\u65B0",
@@ -23642,6 +23642,22 @@ function matchesTextForField(text, parsed, field, { unqualifiedFields, partial =
   }
   return false;
 }
+function fieldMatchWords(field, text, clauses, unqualifiedFields) {
+  if (!text) return [];
+  const lower = text.toLowerCase();
+  const sources = unqualifiedFields.includes(field) ? [field, null] : [field];
+  const hits = /* @__PURE__ */ new Set();
+  for (const { positives, negatives } of clauses) {
+    if (negatives.some((term) => sources.includes(term.field) && lower.includes(term.text))) continue;
+    for (const source of sources) {
+      const terms = positives.filter((term) => term.field === source);
+      if (terms.every((term) => lower.includes(term.text))) {
+        for (const term of terms) hits.add(term.text);
+      }
+    }
+  }
+  return [...hits];
+}
 function matchingSearchClauses(fields, parsed, { unqualifiedFields, unqualifiedValues, localExclusions = false } = {}) {
   if (!parsed?.clauses?.length) return [];
   const values = Object.entries(fields ?? {}).map(([field, value]) => [
@@ -23667,6 +23683,49 @@ function matchingSearchClauses(fields, parsed, { unqualifiedFields, unqualifiedV
     }
     return true;
   });
+}
+
+// src/search/text-offsets.js
+function extraLowercaseUnits(text, lower) {
+  if (text.length === lower.length) return null;
+  const added = new Uint32Array(lower.length - text.length);
+  let offset = 0;
+  let count2 = 0;
+  for (const char of text) {
+    const width = char.toLowerCase().length;
+    for (let i = char.length; i < width; i++) added[count2++] = offset + i;
+    if (count2 === added.length) break;
+    offset += width;
+  }
+  return added;
+}
+function originalOffset(text, added, at, end = false) {
+  if (added) {
+    let lo = 0, hi = added.length;
+    const unit = end ? at - 1 : at;
+    while (lo < hi) {
+      const mid = lo + hi >>> 1;
+      if (added[mid] <= unit) lo = mid + 1;
+      else hi = mid;
+    }
+    at -= lo;
+  }
+  return text.codePointAt(at - 1) > 65535 ? at + (end ? 1 : -1) : at;
+}
+function firstHitOffset(text, words) {
+  const lower = text.toLowerCase();
+  let first = -1;
+  for (const word of words) {
+    if (!word) continue;
+    const at = lower.indexOf(word);
+    if (at >= 0 && (first < 0 || at < first)) first = at;
+  }
+  return first <= 0 ? first : originalOffset(text, extraLowercaseUnits(text, lower), first);
+}
+function sliceText(text, start, end) {
+  if (text.codePointAt(start - 1) > 65535) start--;
+  if (text.codePointAt(end - 1) > 65535) end--;
+  return text.slice(start, end);
 }
 
 // src/search/landing.js
@@ -23715,21 +23774,12 @@ function nextMatch(items, selected, direction) {
   return items[(index + direction + items.length) % items.length];
 }
 function landingExcerpt(parts, index, prefix, words, normalize) {
-  const offset = (text) => {
-    const lower = text.toLowerCase();
-    let first = -1;
-    for (const word of words) {
-      if (!word) continue;
-      const at = lower.indexOf(word);
-      if (at >= 0 && (first < 0 || at < first)) first = at;
-    }
-    return first;
-  };
+  const offset = (text) => firstHitOffset(text, words);
   if (index == null) index = parts.findIndex((text) => offset(text) >= 0) + 1;
   const part = parts[index - 1];
   if (!part) return { anchor: prefix, occurrence: 0 };
   const start = Math.max(0, offset(part) - 24);
-  const anchor = part.slice(start, start + 80);
+  const anchor = sliceText(part, start, start + 80);
   const needle = normalize(anchor);
   let occurrence = 0;
   if (needle) {
@@ -23804,7 +23854,7 @@ function createSearchClient(React22) {
   const HIGHLIGHT = "dsh-chat-search";
   const SELECTED = "dsh-chat-search-selected";
   const PARAGRAPH_ANCHOR_CHARS = 80;
-  const BUILD = true ? "v2.3.4" : "dev";
+  const BUILD = true ? "v2.3.5" : "dev";
   function debugEnabled() {
     return globalThis.__dshChatSearchDebug === true;
   }
@@ -23908,15 +23958,6 @@ function createSearchClient(React22) {
     if (set.size === 2 && set.has("session") && set.has("question")) return "session-question";
     return "all";
   }
-  function fieldsFromLegacyScope(scope) {
-    if (scope === "session") return ["session"];
-    if (scope === "question") return ["question"];
-    if (scope === "paragraph") return ["paragraph", "file", "error"];
-    if (scope === "session-question") return ["session", "question"];
-    if (scope === "file") return ["file"];
-    if (scope === "error") return ["error"];
-    return DEFAULT_GLOBAL_FIELD_IDS.slice();
-  }
   function panelScopeFromFields(fields) {
     const set = new Set(Array.isArray(fields) ? fields : ALL_PANEL_FIELD_IDS);
     if (set.has("question") && set.has("paragraph")) return "all";
@@ -23965,6 +24006,7 @@ function createSearchClient(React22) {
     "scope.selectAllTip": "\u52FE\u9009\u5168\u90E8\u68C0\u7D22\u8303\u56F4",
     "scope.invert": "\u53CD\u9009",
     "scope.invertTip": "\u53CD\u8F6C\u5F53\u524D\u68C0\u7D22\u8303\u56F4\u7684\u52FE\u9009\u72B6\u6001",
+    "scope.none": "\u672A\u9009\u8303\u56F4",
     "scope.noneHint": "\u8BF7\u81F3\u5C11\u52FE\u9009\u4E00\u4E2A\u68C0\u7D22\u8303\u56F4",
     "global.title": "\u5168\u5C40\u641C\u7D22",
     /* The rail is icon-only: this longer label is the tooltip/aria text, so the scope is clear
@@ -23979,11 +24021,14 @@ function createSearchClient(React22) {
     "global.field.error": "\u62A5\u9519\u4FE1\u606F",
     "global.field.summary": "\u538B\u7F29\u6458\u8981",
     "global.field.output": "\u5DE5\u5177\u8F93\u51FA",
+    "global.field.note": "\u5907\u6CE8",
+    "global.field.tag": "\u6807\u7B7E",
     "global.fieldTip.summary": "\u641C\u7D22\u538B\u7F29\u68C0\u67E5\u70B9\u7684\u6B63\u6587\uFF0C\u53EF\u7528 summary: \u6307\u5B9A",
     "global.fieldTip.output": "\u641C\u7D22\u5DE5\u5177\u8FD4\u56DE\u7684\u6587\u672C\uFF0C\u53EF\u7528 output: \u6307\u5B9A",
     "global.outputIndex": "\u7D22\u5F15\u5DE5\u5177\u8F93\u51FA",
-    "global.outputTip": "\u5728\u672C\u673A\u4FDD\u5B58\u5DE5\u5177\u8FD4\u56DE\u7684\u6587\u672C\uFF0C\u53EF\u80FD\u5305\u542B\u654F\u611F\u4FE1\u606F\u5E76\u589E\u52A0\u78C1\u76D8\u5360\u7528",
-    "global.outputOff": "\u8981\u641C\u7D22\u5DE5\u5177\u8F93\u51FA\uFF0C\u8BF7\u5148\u5728\u4E0A\u65B9\u5F00\u542F\u300C\u7D22\u5F15\u5DE5\u5177\u8F93\u51FA\u300D\u3002",
+    "global.outputTip": "\u5F00\u542F\u540E\u4F1A\u5728\u672C\u673A\u4FDD\u5B58\u5DE5\u5177\u8FD4\u56DE\u7684\u6587\u672C\uFF0C\u53EF\u80FD\u5305\u542B\u654F\u611F\u4FE1\u606F\u5E76\u589E\u52A0\u78C1\u76D8\u5360\u7528\u3002",
+    "global.outputOff": "\u5DE5\u5177\u8F93\u51FA\u672A\u7EB3\u5165\u7D22\u5F15",
+    "global.outputSettings": "\u67E5\u770B\u7D22\u5F15\u8BBE\u7F6E",
     "global.surface": "\u6D88\u606F\u8303\u56F4",
     "global.all": "\u5168\u90E8\u8BB0\u5F55",
     "global.current": "\u5F53\u524D\u4E0A\u4E0B\u6587",
@@ -24026,10 +24071,18 @@ function createSearchClient(React22) {
     "global.scopeHint.error": "\u53EA\u5339\u914D\u62A5\u9519\u4FE1\u606F",
     "global.scopeHint.summary": "\u53EA\u5339\u914D\u538B\u7F29\u6458\u8981",
     "global.scopeHint.output": "\u53EA\u5339\u914D\u5DE5\u5177\u8F93\u51FA",
+    "global.scopeHint.filterOnly": "\u4EC5\u6309\u7B5B\u9009\u6761\u4EF6\u663E\u793A\u4F1A\u8BDD",
     "global.search": "\u641C\u7D22",
     "global.idle": "\u8F93\u5165\u5173\u952E\u8BCD\u5F00\u59CB\u5168\u5C40\u68C0\u7D22",
     "global.loading": "\u68C0\u7D22\u4E2D\u2026",
+    "global.composing": "\u9009\u5B57\u540E\u641C\u7D22",
+    "global.indexSettings": "\u7D22\u5F15\u8BBE\u7F6E",
+    "global.defaultFields": "\u6807\u9898\u3001\u95EE\u7B54\u7B49",
     "global.empty": "\u6CA1\u6709\u5339\u914D\u7684\u5185\u5BB9",
+    "global.partialEmpty": "\u5DF2\u7D22\u5F15\u7684\u5185\u5BB9\u4E2D\u6CA1\u6709\u5339\u914D\u9879",
+    "global.partialBody": "\u90E8\u5206\u4F1A\u8BDD\u672A\u80FD\u8BFB\u53D6\u6216\u66F4\u65B0\uFF0C\u7ED3\u679C\u53EF\u80FD\u4E0D\u5B8C\u6574\u3002",
+    "global.partialRetry": "\u91CD\u8BD5\u66F4\u65B0\u7D22\u5F15",
+    "global.limitedBody": "\u90E8\u5206\u8BB0\u5F55\u5DF2\u622A\u65AD\uFF0C\u672A\u6536\u5F55\u7684\u5185\u5BB9\u65E0\u6CD5\u68C0\u7D22\u3002",
     "global.emptyBody": "\u6362\u4E2A\u5173\u952E\u8BCD\uFF0C\u6216\u653E\u5BBD\u65E5\u671F/\u8F6E\u6B21\u7B5B\u9009\u3002",
     "global.error": "\u68C0\u7D22\u5931\u8D25",
     "global.retry": "\u91CD\u8BD5",
@@ -24046,7 +24099,7 @@ function createSearchClient(React22) {
     "global.question.empty": "\uFF08\u65E0\u8F93\u5165\u6587\u672C\uFF09",
     "global.paragraph.label": "\u7B2C {index} \u6BB5",
     "global.paragraph.hits": "{count} \u5904",
-    "global.paragraph.more": "\u8FD8\u6709 {count} \u6BB5\u672A\u663E\u793A",
+    "global.paragraph.more": "\u8FD8\u6709 {count} \u6761\u5339\u914D\u672A\u663E\u793A",
     "global.file.input": "\u8F93\u5165",
     "global.file.output": "\u8F93\u51FA",
     "global.sideFailed": "\u672A\u80FD\u5728\u53F3\u4FA7\u8FB9\u680F\u6253\u5F00\u8FD9\u6761\u4FA7\u804A\u3002",
@@ -24073,7 +24126,9 @@ function createSearchClient(React22) {
     "jump.paraHint": "\u8DF3\u5230\u8FD9\u4E00\u6BB5\u5E76\u9AD8\u4EAE\u547D\u4E2D\u5185\u5BB9",
     "file.only": "\u6587\u4EF6",
     "global.refresh": "\u5237\u65B0\u7D22\u5F15",
-    "global.widen": "\u5728\u5168\u90E8\u8303\u56F4\u4E2D\u641C\u7D22",
+    "global.widen": "\u8865\u5168\u9ED8\u8BA4\u68C0\u7D22\u8303\u56F4",
+    "global.widenField": "\u4E5F\u641C\u7D22{field}",
+    "global.useDefaults": "\u4F7F\u7528\u9ED8\u8BA4\u68C0\u7D22\u8303\u56F4",
     "global.recent": "\u6700\u8FD1\u641C\u7D22",
     "global.firstIndex": "\u9996\u6B21\u68C0\u7D22\u9700\u8981\u5EFA\u7ACB\u7D22\u5F15\uFF0C\u53EF\u80FD\u7A0D\u6162",
     "global.progress": "\u6B63\u5728\u5EFA\u7ACB\u6838\u5FC3\u7D22\u5F15\uFF08\u6807\u9898 / \u8F93\u5165 / \u8F93\u51FA\uFF09\xB7 {done}/{total} \u4E2A\u4F1A\u8BDD",
@@ -24095,10 +24150,12 @@ function createSearchClient(React22) {
     "filters.summary.all": "\u5168\u90E8\u8303\u56F4",
     "global.coverage.ratio": "\u5DF2\u7D22\u5F15 {indexed}/{total} \u4E2A\u4F1A\u8BDD",
     "global.coverage.unreadable": "{count} \u672A\u8BFB\u53D6",
+    "global.coverage.retained": "{count} \u4E2A\u4F1A\u8BDD\u672A\u5B8C\u6574\u66F4\u65B0\uFF0C\u5185\u5BB9\u53EF\u80FD\u8FC7\u65F6",
     "global.coverage.limited": "{count} \u5DF2\u622A\u65AD",
     "global.coverage.title": "\u7D22\u5F15\u8986\u76D6\u8303\u56F4\uFF1A\u5DF2\u7D22\u5F15 {indexed} / \u5171 {total} \u4E2A\u4F1A\u8BDD\uFF08\u672A\u8BFB\u53D6 {unreadable}\uFF0C\u65E5\u5FD7\u622A\u65AD {limited}\uFF09",
     "global.section.content": "\u5BF9\u8BDD\u5185\u5BB9\u547D\u4E2D",
     "global.section.titleOnly": "\u4EC5\u6807\u9898\u547D\u4E2D",
+    "global.section.details": "\u6807\u9898\u3001\u5907\u6CE8\u6216\u6807\u7B7E\u547D\u4E2D",
     "global.badge.content": "\u6B63\u6587\u547D\u4E2D",
     "global.badge.titleOnly": "\u4EC5\u6807\u9898",
     "global.matchSummary": "{turns} \u8F6E \xB7 {snippets} \u6761\u7247\u6BB5",
@@ -24107,7 +24164,8 @@ function createSearchClient(React22) {
     "global.pager.page": "\u7B2C {page} / {pages} \u9875",
     "global.pager.prev": "\u4E0A\u4E00\u9875",
     "global.pager.next": "\u4E0B\u4E00\u9875",
-    "global.revisionChanged": "\u7D22\u5F15\u5DF2\u66F4\u65B0"
+    "global.revisionChanged": "\u7D22\u5F15\u5DF2\u66F4\u65B0",
+    "global.pageRestarted": "\u641C\u7D22\u7ED3\u679C\u5DF2\u66F4\u65B0\uFF0C\u5DF2\u8FD4\u56DE\u7B2C\u4E00\u9875"
   };
   const en = {
     "meta.title": "Session search",
@@ -24145,6 +24203,7 @@ function createSearchClient(React22) {
     "scope.selectAllTip": "Check every searchable scope",
     "scope.invert": "Invert",
     "scope.invertTip": "Invert the current scope selection",
+    "scope.none": "No scope selected",
     "scope.noneHint": "Select at least one search scope",
     "global.title": "Global search",
     "global.railLabel": "Global search \xB7 all sessions",
@@ -24157,11 +24216,14 @@ function createSearchClient(React22) {
     "global.field.error": "Errors",
     "global.field.summary": "Summaries",
     "global.field.output": "Tool output",
+    "global.field.note": "Notes",
+    "global.field.tag": "Tags",
     "global.fieldTip.summary": "Search compaction checkpoints with summary:",
     "global.fieldTip.output": "Search tool response text with output:",
     "global.outputIndex": "Index tool output",
-    "global.outputTip": "Store tool response text locally. It may contain sensitive information and increase disk usage.",
-    "global.outputOff": "Enable \u201CIndex tool output\u201D above to search tool responses.",
+    "global.outputTip": "Indexing saves tool responses locally. They may contain sensitive information and use more disk space.",
+    "global.outputOff": "Tool output is not indexed",
+    "global.outputSettings": "View index settings",
     "global.surface": "Message scope",
     "global.all": "All records",
     "global.current": "Current context",
@@ -24204,10 +24266,18 @@ function createSearchClient(React22) {
     "global.scopeHint.error": "only error messages are matched",
     "global.scopeHint.summary": "Only compaction summaries",
     "global.scopeHint.output": "Only tool output",
+    "global.scopeHint.filterOnly": "Showing sessions that match the filters",
     "global.search": "Search",
     "global.idle": "Type keywords to search every session",
     "global.loading": "Searching\u2026",
+    "global.composing": "Search starts when you finish typing",
+    "global.indexSettings": "Index settings",
+    "global.defaultFields": "Titles, messages and more",
     "global.empty": "No matches",
+    "global.partialEmpty": "No matches in indexed content",
+    "global.partialBody": "Some sessions could not be read or updated. Results may be incomplete.",
+    "global.partialRetry": "Retry index update",
+    "global.limitedBody": "Some logs were truncated. Content outside the index cannot be searched.",
     "global.emptyBody": "Try another keyword, or widen the date/turn filter.",
     "global.error": "Search failed",
     "global.retry": "Retry",
@@ -24224,7 +24294,7 @@ function createSearchClient(React22) {
     "global.question.empty": "(no input text)",
     "global.paragraph.label": "Paragraph {index}",
     "global.paragraph.hits": "{count} hits",
-    "global.paragraph.more": "{count} more paragraphs not shown",
+    "global.paragraph.more": "{count} more matching items not shown",
     "global.file.input": "in",
     "global.file.output": "out",
     "global.sideFailed": "Could not open this side chat in the right sidebar.",
@@ -24251,7 +24321,9 @@ function createSearchClient(React22) {
     "jump.paraHint": "Jump to this paragraph and highlight the match",
     "file.only": "File",
     "global.refresh": "Refresh index",
-    "global.widen": "Search all scopes",
+    "global.widen": "Add default search fields",
+    "global.widenField": "Also search {field}",
+    "global.useDefaults": "Use default search fields",
     "global.recent": "Recent",
     "global.firstIndex": "The first search builds the index, so it may take a moment",
     "global.progress": "Building core index (titles / inputs / outputs) \xB7 {done}/{total} sessions",
@@ -24273,10 +24345,12 @@ function createSearchClient(React22) {
     "filters.summary.all": "All",
     "global.coverage.ratio": "{indexed}/{total} sessions indexed",
     "global.coverage.unreadable": "{count} unreadable",
+    "global.coverage.retained": "{count} incomplete updates, results may be out of date",
     "global.coverage.limited": "{count} truncated",
     "global.coverage.title": "Index coverage: {indexed} of {total} sessions indexed ({unreadable} unreadable, {limited} truncated logs)",
     "global.section.content": "Conversation matches",
     "global.section.titleOnly": "Title-only matches",
+    "global.section.details": "Title, note or tag matches",
     "global.badge.content": "Content",
     "global.badge.titleOnly": "Title only",
     "global.matchSummary": "{turns} turns \xB7 {snippets} snippets",
@@ -24285,7 +24359,8 @@ function createSearchClient(React22) {
     "global.pager.page": "Page {page} of {pages}",
     "global.pager.prev": "Previous",
     "global.pager.next": "Next",
-    "global.revisionChanged": "Index updated"
+    "global.revisionChanged": "Index updated",
+    "global.pageRestarted": "Results changed. Back on the first page."
   };
   const SEARCH_CSS = [
     ".dsh-csearch-btn{box-sizing:border-box;appearance:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;flex:none;transition:background-color .14s ease,color .14s ease}",
@@ -24410,6 +24485,7 @@ function createSearchClient(React22) {
     ".dsh-cg-file{max-width:220px;padding:1px 6px;border:.5px solid var(--dsw-alias-border-l1);border-radius:999px;color:var(--dsw-alias-label-secondary);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
     '.dsh-cg-file[data-kind="in"]{border-style:dashed}',
     ".dsh-cg-state{padding:48px 12px;text-align:center;color:var(--dsw-alias-label-secondary);line-height:1.7}",
+    ".dsh-cg-state .dsh-cg-recover{display:flex;margin:12px auto 0}",
     /* The loading row keeps the spinner and its label on one optical line. */
     ".dsh-cg-state--row{display:flex;align-items:center;justify-content:center;gap:8px;line-height:1}",
     /* First-build progress: the page swaps its whole workspace for this while it runs. */
@@ -24495,8 +24571,21 @@ function createSearchClient(React22) {
     ".dsh-cg-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4f6ef7));outline-offset:-2px}",
     ".dsh-cg-session-title{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;font-weight:600;line-height:1.4;letter-spacing:-0.01em}",
     ".dsh-cg-session-sub{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:2px 12px 7px 34px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1.4;font-variant-numeric:tabular-nums}",
+    "@media (max-width:520px){",
+    ".dsh-cg-session-heading{display:flex;align-items:center;flex-wrap:wrap;gap:3px 6px;padding:3px 10px 7px}",
+    ".dsh-cg-session-heading .dsh-cg-session-top{display:contents}",
+    ".dsh-cg-session-heading .dsh-cg-toggle{order:-2;flex:1 1 calc(100% - 58px);min-height:44px}",
+    ".dsh-cg-session-heading .dsh-cg-caret-space{display:none}",
+    ".dsh-cg-session-heading .dsh-cg-open{order:-1;min-height:44px;min-width:48px}",
+    ".dsh-cg-session-heading .dsh-cg-deleted{order:-1;text-align:center}",
+    ".dsh-cg-session-heading .dsh-cg-session-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;text-wrap:balance;overflow-wrap:anywhere}",
+    ".dsh-cg-session-heading .dsh-cg-session-sub{flex:1 1 114px;min-width:0;padding:0;gap:4px}",
+    ".dsh-cg-session-heading .dsh-cg-path{flex:1 1 60px;min-width:0;max-width:100%;direction:rtl;text-align:left}",
+    "}",
     ".dsh-cg-dot{flex:none;width:2px;height:2px;border-radius:50%;background:currentColor;opacity:.6}",
     ".dsh-cg-path{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+    ".dsh-cg-detail{display:flex;gap:8px;align-items:baseline;padding:0 12px 8px 34px;min-width:0}",
+    ".dsh-cg-detail-label{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary)}",
     ".dsh-cg-hits{flex:none;padding:1.5px 7px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}",
     ".dsh-cg-open{box-sizing:border-box;appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;min-height:28px;padding:0 10px;border:none;box-shadow:inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .14s ease,color .14s ease}",
     "@media (hover:hover){.dsh-cg-open:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}",
@@ -24634,7 +24723,7 @@ function createSearchClient(React22) {
     if (scope === "paragraph") return "paragraph";
     return "all";
   }
-  const globalMemory = { query: "", scope: "all", fields: DEFAULT_GLOBAL_FIELD_IDS.slice(), surface: "all", order: "time", offset: 0, result: null, status: "idle", error: "", picked: "" };
+  const globalMemory = { query: "", scope: "all", fields: DEFAULT_GLOBAL_FIELD_IDS.slice(), surface: "all", order: "time", offset: 0, response: null, picked: "" };
   const recentQueries = [];
   function recordRecent(query) {
     const index = recentQueries.indexOf(query);
@@ -24841,12 +24930,12 @@ function createSearchClient(React22) {
     return true;
   }
   function shortDate(value) {
-    return value.length === 10 ? value.slice(5) : value;
+    return value.length === 10 && value.startsWith((/* @__PURE__ */ new Date()).getFullYear() + "-") ? value.slice(5) : value;
   }
   function sameFilters(a, b) {
     return a.since === b.since && a.until === b.until && a.turns === b.turns;
   }
-  function filtersSummary(t, filters) {
+  function filterPeriods(t, filters) {
     const parts = [];
     if (filters.since !== "" || filters.until !== "") {
       parts.push(
@@ -24857,7 +24946,7 @@ function createSearchClient(React22) {
       );
     }
     if (filters.turns > 0) parts.push(t("filters.summary.turns", { count: filters.turns }));
-    return parts.length === 0 ? t("filters.summary.all") : parts.join(" \xB7 ");
+    return parts.length === 0 ? [t("filters.summary.all")] : parts;
   }
   function textOfNode(node, role) {
     const data = node && node.data;
@@ -24994,29 +25083,24 @@ function createSearchClient(React22) {
     return total;
   }
   function snippetOf(text, words) {
-    const lower = text.toLowerCase();
-    let anchor = -1;
-    for (const word of words) {
-      const at = lower.indexOf(word);
-      if (at >= 0 && (anchor < 0 || at < anchor)) anchor = at;
-    }
-    if (anchor < 0) anchor = 0;
+    const anchor = Math.max(0, firstHitOffset(text, words));
     const start = Math.max(0, anchor - 30);
     const end = Math.min(text.length, anchor + 130);
-    let body = text.slice(start, end);
+    let body = sliceText(text, start, end);
     if (start > 0) body = "\u2026" + body;
     if (end < text.length) body = body + "\u2026";
     return body;
   }
   function segmentsOf(text, words) {
     const lower = text.toLowerCase();
+    const added = extraLowercaseUnits(text, lower);
     const ranges = [];
     for (const word of words) {
       let from = 0;
       while (ranges.length < 200) {
         const at = lower.indexOf(word, from);
         if (at < 0) break;
-        ranges.push([at, at + word.length]);
+        ranges.push([originalOffset(text, added, at), originalOffset(text, added, at + word.length, true)]);
         from = at + word.length;
       }
     }
@@ -25078,7 +25162,11 @@ function createSearchClient(React22) {
       if (roleOf(node) !== "user") continue;
       const content = textOfNode(node, "user");
       if (content.text === "" && content.files.length === 0) continue;
-      turnQuestions.set(located, previewLine(content.text === "" ? content.files.join(" ") : content.text));
+      turnQuestions.set(located, {
+        key: node.key,
+        kind: content.text ? "text" : "file",
+        text: previewLine(content.text || content.files.join(" "))
+      });
     }
     const turnOffsets = /* @__PURE__ */ new Map();
     const rows = [];
@@ -25113,7 +25201,6 @@ function createSearchClient(React22) {
       }
     }
     const active = { clauses: matchingSearchClauses(fields, parsed, options) };
-    const words = [...new Set(active.clauses.flatMap((c) => c.positives.map((term) => term.text)))];
     for (const { node, role, turn: turn2, unit, field, numbered, base } of rows) {
       const textMatched = matchesTextForField(unit.text, active, field, options);
       const fileHits = unit.files.filter((name) => matchesTextForField(name, active, "file", options));
@@ -25122,9 +25209,15 @@ function createSearchClient(React22) {
         truncated = true;
         break;
       }
+      const header2 = turnQuestions.get(turn2);
       if (group === null || group.turn !== turn2) {
-        group = { turn: turn2, question: turnQuestions.get(turn2) || "", items: [] };
+        group = { turn: turn2, question: header2?.text ?? "", questionWords: /* @__PURE__ */ new Set(), items: [] };
         groups.push(group);
+      }
+      const fileWords = unit.files.map((name) => fieldMatchWords("file", name, active.clauses, unqualifiedFields));
+      const words = textMatched ? fieldMatchWords(field, unit.text, active.clauses, unqualifiedFields) : [...new Set(fileWords.flat())];
+      if (header2?.key === node.key && header2.kind === unit.kind) {
+        for (const word of words) group.questionWords.add(word);
       }
       group.items.push({
         id: node.key + ":" + unit.index,
@@ -25136,16 +25229,18 @@ function createSearchClient(React22) {
         localIndex: unit.index,
         kind: unit.kind,
         total: numbered,
-        anchor: unit.kind === "file" ? fileHits[0] : unit.text.slice(0, PARAGRAPH_ANCHOR_CHARS),
+        anchor: unit.kind === "file" ? fileHits[0] : sliceText(unit.text, 0, PARAGRAPH_ANCHOR_CHARS),
         hits: (textMatched ? countHits(unit.text, words) : 0) + fileHits.length,
         textMatched,
         files: unit.files,
         matchedFiles: fileHits,
+        words,
+        fileWords,
         segments: unit.kind === "file" ? [] : segmentsOf(snippetOf(unit.text, words), words)
       });
       matches2 += 1;
     }
-    return { groups, matches: matches2, truncated, words };
+    return { groups, matches: matches2, truncated };
   }
   function messageUnits(node, text, files) {
     const paragraphs = paragraphsOf(node, text);
@@ -25238,14 +25333,15 @@ function createSearchClient(React22) {
     while (text !== null && ranges.length < MAX_WORD_HITS) {
       const value = text.nodeValue || "";
       const lower = value.toLowerCase();
+      const added = extraLowercaseUnits(value, lower);
       for (const word of words) {
         let from = 0;
         while (ranges.length < MAX_WORD_HITS) {
           const at = lower.indexOf(word, from);
           if (at < 0) break;
           const range = document.createRange();
-          range.setStart(text, at);
-          range.setEnd(text, at + word.length);
+          range.setStart(text, originalOffset(value, added, at));
+          range.setEnd(text, originalOffset(value, added, at + word.length, true));
           ranges.push(range);
           from = at + word.length;
         }
@@ -25390,26 +25486,33 @@ function createSearchClient(React22) {
     }
   }
   function highlightEverywhere(sessionId, results2) {
-    const words = results2.words || [];
-    if (words.length === 0) return 0;
     if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return 0;
+    const byNode = /* @__PURE__ */ new Map();
+    for (const group of results2.groups) {
+      for (const item of group.items) {
+        if (!byNode.has(item.key)) byNode.set(item.key, /* @__PURE__ */ new Set());
+        for (const word of item.words) byNode.get(item.key).add(word);
+      }
+    }
     let rows = [];
     try {
-      const keys = new Set(results2.groups.flatMap((group) => group.items.map((item) => item.key)));
-      rows = Array.from(document.querySelectorAll('[data-conversation-session="' + CSS.escape(sessionId) + '"] [data-chat-node-key]')).filter((row) => keys.has(row.dataset.chatNodeKey) && !row.closest("[data-sidebar-right-tab], [data-sidechat]"));
+      rows = Array.from(document.querySelectorAll('[data-conversation-session="' + CSS.escape(sessionId) + '"] [data-chat-node-key]')).filter((row) => byNode.has(row.dataset.chatNodeKey) && !row.closest("[data-sidebar-right-tab], [data-sidechat]"));
     } catch (error) {
       return 0;
     }
     const ranges = [];
     for (const row of rows) {
       if (!row.getClientRects().length || row.closest("[hidden]")) continue;
-      for (const range of wordRanges(row, words)) {
+      for (const range of wordRanges(row, [...byNode.get(row.dataset.chatNodeKey)])) {
         ranges.push(range);
         if (ranges.length >= 300) break;
       }
       if (ranges.length >= 300) break;
     }
-    if (ranges.length === 0) return 0;
+    if (ranges.length === 0) {
+      clearNativeHighlight();
+      return 0;
+    }
     return applyNativeHighlight(ranges) ? ranges.length : 0;
   }
   function applyNativeHighlight(ranges) {
@@ -25626,8 +25729,9 @@ function createSearchClient(React22) {
       if (next < 0) break;
       at = next;
     }
-    const start = built.map[at];
-    const end = built.map[Math.min(built.map.length - 1, at + length - 1)];
+    const added = extraLowercaseUnits(built.text, lowered);
+    const start = built.map[originalOffset(built.text, added, at)];
+    const end = built.map[originalOffset(built.text, added, at + length, true) - 1];
     if (start === void 0 || end === void 0) return null;
     try {
       const range = document.createRange();
@@ -25826,7 +25930,7 @@ function createSearchClient(React22) {
     if (!row) return false;
     cancelPendingJump();
     clearHighlight();
-    const anchor = row.textContent.trim().slice(0, PARAGRAPH_ANCHOR_CHARS);
+    const anchor = sliceText(row.textContent.trim(), 0, PARAGRAPH_ANCHOR_CHARS);
     return jumpToNode(sessionId, { key, anchor, occurrence: 0, treeTurn: true }, [], row);
   }
   const PANEL_OPEN_TIMEOUT_MS = 1e4;
@@ -26109,7 +26213,7 @@ function createSearchClient(React22) {
     return payload.value;
   }
   function fetchGlobalSearch(query, scope, signal, filters, offset, pageSize, revision, fields, surface, order, refresh) {
-    const body = { action: "search", query, scope, surface, order, refresh };
+    const body = { action: "search", query, scope, surface, order, refresh, matchSources: true };
     if (Array.isArray(fields)) body.fields = fields;
     if (filters !== void 0) body.filters = filters;
     if (typeof offset === "number" && Number.isFinite(offset) && offset >= 0) body.offset = Math.floor(offset);
@@ -26153,6 +26257,8 @@ function createSearchClient(React22) {
       indexUpdating: "\u7D22\u5F15\u66F4\u65B0\u4E2D",
       indexFull: "\u5BB9\u91CF\u5DF2\u8FBE\u4E0A\u9650",
       indexIdle: "\u5F85\u6784\u5EFA",
+      indexIncomplete: "\u7D22\u5F15\u672A\u5B8C\u6574\u66F4\u65B0",
+      indexFailed: "\u7D22\u5F15\u66F4\u65B0\u5931\u8D25",
       indexUnlimited: "\u4E0D\u9650",
       indexLimitLabel: "\u4E0A\u9650",
       indexLimitAria: "\u7D22\u5F15\u5BB9\u91CF\u4E0A\u9650\uFF08MiB\uFF09",
@@ -26183,6 +26289,8 @@ function createSearchClient(React22) {
       indexUpdating: "Updating",
       indexFull: "Limit reached",
       indexIdle: "Not built",
+      indexIncomplete: "Partially updated",
+      indexFailed: "Index update failed",
       indexUnlimited: "Unlimited",
       indexLimitLabel: "Limit",
       indexLimitAria: "Index capacity limit in MiB",
@@ -26232,6 +26340,13 @@ function createSearchClient(React22) {
   function isIndexFull(st) {
     return st?.error?.code === "index-full";
   }
+  function indexIndicator(st, pending2, failed, unreadable, built) {
+    if (pending2) return ["active", "indexUpdating"];
+    if (isIndexFull(st)) return ["full", "indexFull"];
+    if (failed || st?.error) return ["err", "indexFailed"];
+    if (Number(unreadable ?? st?.unreadable) > 0) return ["warn", "indexIncomplete"];
+    return built ? ["ready", "indexReady"] : ["", "indexIdle"];
+  }
   function formatIndexBytes(bytes) {
     if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "\u2014";
     if (bytes === 0) return "0 MiB";
@@ -26256,8 +26371,8 @@ function createSearchClient(React22) {
     ".dsh-cg-icon-wrap{position:relative;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}",
     ".dsh-cg-index-marker{position:absolute;top:-1px;right:-1px;width:6px;height:6px;border-radius:999px;background:var(--dsh-cg-accent,#0284c7);box-shadow:0 0 0 1.5px var(--dsh-cg-surface,#fff);animation:dsh-cg-idx-pulse 1.5s ease-in-out infinite}",
     ".dsh-cg-storage-wrap{flex:none;width:100%;max-width:1080px;margin:0 auto;padding:12px 32px 0;box-sizing:border-box}",
-    ".dsh-cg-storage-bar{display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:8px 14px;min-height:44px;padding:8px 12px;box-sizing:border-box;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 13%,transparent);background:color-mix(in srgb,currentColor 3.5%,transparent);font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums}",
-    ".dsh-cg-storage-summary{display:flex;flex-wrap:nowrap;align-items:center;gap:6px 10px;flex:1;min-width:0;overflow:hidden}",
+    ".dsh-cg-storage-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;min-height:44px;padding:8px 12px;box-sizing:border-box;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 13%,transparent);background:color-mix(in srgb,currentColor 3.5%,transparent);font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums}",
+    ".dsh-cg-storage-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex:1 1 400px;min-width:0}",
     ".dsh-cg-storage-chip{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}",
     ".dsh-cg-storage-sep{opacity:.3;user-select:none}",
     ".dsh-cg-storage-panel{margin-top:8px;padding:12px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 13%,transparent);background:var(--dsw-alias-bg-layer-1,color-mix(in srgb,currentColor 3%,transparent));font-size:12px;font-variant-numeric:tabular-nums}",
@@ -26279,10 +26394,10 @@ function createSearchClient(React22) {
     ".dsh-cg-index-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}",
     ".dsh-cg-index-dot{width:6px;height:6px;border-radius:999px;flex-shrink:0;background:color-mix(in srgb,currentColor 35%,transparent)}",
     ".dsh-cg-index-dot--active{background:var(--dsh-cg-accent,#0284c7);animation:dsh-cg-idx-pulse 1.4s ease-in-out infinite}",
-    ".dsh-cg-index-dot--full{background:#d97706}.dsh-cg-index-dot--ready{background:#16a34a}.dsh-cg-index-dot--err{background:#dc2626}",
+    ".dsh-cg-index-dot--full,.dsh-cg-index-dot--warn{background:#d97706}.dsh-cg-index-dot--ready{background:#16a34a}.dsh-cg-index-dot--err{background:#dc2626}",
     ".dsh-cg-index-stat{font-weight:500;letter-spacing:-0.01em}",
     ".dsh-cg-index-size{opacity:.78;font-weight:400}",
-    ".dsh-cg-index-msg{font-size:11px;padding:1px 6px;border-radius:999px}",
+    ".dsh-cg-index-msg{box-sizing:border-box;max-width:100%;overflow-wrap:anywhere;font-size:11px;padding:1px 6px;border-radius:6px}",
     ".dsh-cg-index-msg--err{color:#dc2626;background:color-mix(in srgb,#dc2626 10%,transparent)}",
     ".dsh-cg-index-msg--ok{color:#15803d;background:color-mix(in srgb,#16a34a 11%,transparent)}",
     ".dsh-cg-index-actions{display:flex;flex-wrap:wrap;max-width:100%;align-items:center;gap:6px;flex:none}",
@@ -26332,11 +26447,40 @@ function createSearchClient(React22) {
     ".dsh-cg-stage-fill--tools{background:#7c3aed}",
     ".dsh-cg-tools-toggle{box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 8px;border-radius:var(--dsw-radius-sm,8px);border:1px solid color-mix(in srgb,currentColor 16%,transparent);font-size:11.5px;cursor:pointer;user-select:none;white-space:nowrap}",
     ".dsh-cg-tools-toggle input{margin:0;width:13px;height:13px;accent-color:var(--dsh-cg-accent,#0284c7);cursor:pointer}",
+    ".dsh-cg-tools-toggle:focus-within{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary));outline-offset:2px}",
+    ".dsh-cg-scope-warn .dsh-cg-link{color:var(--dsw-alias-brand-primary);text-decoration:underline;text-underline-offset:3px}",
     "@keyframes dsh-cg-idx-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.85)}}",
     "@media (prefers-reduced-motion:reduce){.dsh-cg-index-marker,.dsh-cg-index-dot,.dsh-cg-storage-wrap *{animation:none!important;transition:none!important}}",
-    "@media (max-width:760px){.dsh-cg-storage-wrap{padding:10px 16px 0}.dsh-cg-storage-bar{flex-wrap:wrap}.dsh-cg-storage-summary{flex-wrap:wrap;overflow:visible}.dsh-cg-index-actions{flex-wrap:wrap}.dsh-cg-storage-grid{grid-template-columns:1fr}}",
-    "@media (max-width:760px){.dsh-cg-page{overflow-y:auto}.dsh-cg-page .dsh-cg-body{flex:1 0 auto;overflow:visible}.dsh-cg-options select{min-height:32px}}",
-    "@media (max-width:520px){.dsh-cg-index-actions{width:100%}.dsh-cg-index-input{width:70px}}"
+    "@media (max-width:760px){.dsh-cg-storage-wrap{padding:10px 16px 0}.dsh-cg-storage-grid{grid-template-columns:1fr}}",
+    "@media (max-width:760px),(max-height:620px){.dsh-cg-page{overflow-y:auto}.dsh-cg-page .dsh-cg-body{flex:1 0 auto;overflow:visible}}",
+    "@media (max-width:760px){.dsh-cg-options select{min-height:32px}}",
+    "@media (max-width:760px){",
+    ".dsh-cg-question-row{display:grid;grid-template-columns:auto minmax(0,1fr);row-gap:0}",
+    ".dsh-cg-question-toggle{display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:2px}",
+    ".dsh-cg-q-tag{overflow:hidden;text-overflow:ellipsis}",
+    ".dsh-cg-q-text{grid-area:2/1/3/-1;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}",
+    ".dsh-cg-question-row>.dsh-cg-hits{grid-column:2;justify-self:start;margin:0 0 4px 5px}",
+    "}",
+    "@media (max-width:520px){.dsh-cg-index-actions{width:100%}.dsh-cg-index-input{width:70px}}",
+    ".dsh-cg-compact{display:none}",
+    "@media (max-width:760px){",
+    ".dsh-cg-head{align-items:center;gap:10px;padding-top:12px}",
+    ".dsh-cg-head .dsh-cg-sub,.dsh-cg-toast,.dsh-cg-body .dsh-cg-legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;padding:0;margin:0;border:0}",
+    '.dsh-cg-storage-wrap[data-folded="true"],.dsh-cg-bar[data-folded="true"]>:is(.dsh-cg-scopes,.dsh-filters){display:none}',
+    ".dsh-cg-compact{display:flex;align-items:center;gap:6px}",
+    "button.dsh-cg-compact{color:inherit;background:transparent;min-height:44px;font:inherit;font-size:13px;border:0;padding:4px 2px;border-radius:6px;text-align:start;cursor:pointer}",
+    "button.dsh-cg-compact:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4f6ef7);outline-offset:2px}",
+    "button.dsh-cg-compact:active,button.dsh-cg-compact:hover{background:var(--dsw-alias-interactive-bg-hover)}",
+    ".dsh-cg-compact-label{flex:none;font-weight:500}",
+    ".dsh-cg-period{display:inline-block;max-width:100%;vertical-align:bottom}",
+    ".dsh-cg-compact-summary{flex:1;min-width:0;line-height:1.5;text-align:end;color:var(--dsw-alias-label-secondary);font-size:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}",
+    '.dsh-cg-bar[data-folded="true"]+.dsh-cg-body .dsh-cg-active-window{display:none}',
+    '.dsh-cg-bar[data-folded="true"]{padding-bottom:4px;gap:6px}',
+    ".dsh-cg-body .dsh-cg-stats{padding-top:6px}",
+    ".dsh-cg-body .dsh-cg-stats-actions{width:auto;margin-left:auto}",
+    ".dsh-cg-compact.dsh-cg-index-msg{margin:4px 16px 0;padding:6px 10px;border-radius:6px;overflow-wrap:anywhere}",
+    '.dsh-cg-bar[data-folded="true"]>.dsh-cg-options:not(:has(.dsh-cg-scope-warn)),.dsh-cg-bar[data-folded="true"]>.dsh-cg-options>:not(.dsh-cg-scope-warn){display:none}',
+    "}"
   ].join("");
   async function fetchRecent(signal) {
     const value = await postGlobal({ action: "recent" }, signal);
@@ -26413,7 +26557,7 @@ function createSearchClient(React22) {
       const key2 = resolveBranchPointAnchor(point, order, nodes)?.nodeKey;
       if (!key2) return null;
       const node2 = nodes.get(key2);
-      const anchor2 = nodeTextOf(node2).slice(0, PARAGRAPH_ANCHOR_CHARS);
+      const anchor2 = sliceText(nodeTextOf(node2), 0, PARAGRAPH_ANCHOR_CHARS);
       return { key: key2, source: pending2.kind === "source-turn", side: pending2.side, anchor: anchor2, occurrence: 0 };
     }
     const key = pending2.key ?? resolveSearchNode(
@@ -26844,6 +26988,23 @@ function createSearchClient(React22) {
   function SearchTitle(props) {
     return h3("span", { className: "dsh-csearch-title" }, h3(IconSearch, null), props.t("tab.title"));
   }
+  function useSearchField(query, commit) {
+    const [draft, setDraft] = useState16(null);
+    const composing = draft !== null;
+    const field = {
+      value: draft ?? query,
+      onCompositionStart: (event) => setDraft(event.target.value),
+      onCompositionEnd(event) {
+        setDraft(null);
+        if (event.target.value !== query) commit(event.target.value);
+      },
+      onChange(event) {
+        if (composing || event.nativeEvent?.isComposing) setDraft(event.target.value);
+        else commit(event.target.value, event.nativeEvent?.inputType);
+      }
+    };
+    return { field, composing };
+  }
   function SearchPanel(props) {
     const t = props.t;
     const sessionId = props.sessionId;
@@ -26859,7 +27020,7 @@ function createSearchClient(React22) {
     const [filters, setFilters] = useState16(() => panelPositions.get(sessionId)?.filters || defaultFilters());
     const [scope, setScope] = useState16(() => panelPositions.get(sessionId)?.scope || "all");
     const [selection, setSelection] = useState16(() => panelPositions.get(sessionId)?.selection);
-    const [results2, setResults] = useState16(EMPTY_RESULTS);
+    const [response, setResponse] = useState16(null);
     const [error, setError] = useState16("");
     const [autoLoad, setAutoLoad] = useState16(false);
     const [loadingTarget, setLoadingTarget] = useState16("");
@@ -26869,6 +27030,17 @@ function createSearchClient(React22) {
     const savedPosition = useRef17(panelPositions.get(sessionId));
     const mirrored = useRef17(savedPosition.current?.mirrored ?? false);
     const changedFilters = useRef17(Boolean(savedPosition.current?.filters));
+    const { field, composing } = useSearchField(query, (next) => {
+      mirrored.current = false;
+      setSelection(null);
+      setLoadingTarget("");
+      pendingJumps.delete(sessionId);
+      setQuery(next);
+      storeQuery(sessionId, next);
+    });
+    const searchKey = JSON.stringify([sessionId, query.trim(), scope, filters]);
+    const current2 = !composing && response?.key === searchKey;
+    const results2 = current2 ? response.value : EMPTY_RESULTS;
     useEffect17(() => {
       const focusNow = () => {
         const input = inputRef.current;
@@ -26917,7 +27089,7 @@ function createSearchClient(React22) {
       let cancelled = false;
       fetchFilters(controller.signal).then(
         (next) => {
-          if (!cancelled && !mirrored.current && !changedFilters.current) setFilters((current2) => sameFilters(current2, next) ? current2 : next);
+          if (!cancelled && !mirrored.current && !changedFilters.current) setFilters((current3) => sameFilters(current3, next) ? current3 : next);
         },
         () => {
         }
@@ -26931,7 +27103,7 @@ function createSearchClient(React22) {
     const applyFilters = useCallback12((next) => {
       changedFilters.current = true;
       const normalized = normalizeFilters(next);
-      setFilters((current2) => sameFilters(current2, normalized) ? current2 : normalized);
+      setFilters((current3) => sameFilters(current3, normalized) ? current3 : normalized);
       if (filterSaveTimer.current !== null) clearTimeout(filterSaveTimer.current);
       filterSaveTimer.current = setTimeout(() => {
         filterSaveTimer.current = null;
@@ -26946,9 +27118,10 @@ function createSearchClient(React22) {
     );
     const queuedSearch = useRef17(null);
     useEffect17(() => {
+      if (composing) return void 0;
       const trimmed = query.trim();
       if (trimmed === "") {
-        setResults(EMPTY_RESULTS);
+        setResponse(null);
         setError("");
         return void 0;
       }
@@ -26957,7 +27130,7 @@ function createSearchClient(React22) {
         queuedSearch.current = null;
         try {
           const results3 = searchConversation(order, nodeStore, trimmed, filters, scope, mirrored.current);
-          setResults(results3);
+          setResponse({ key: searchKey, value: results3 });
           setError("");
           if (inputRef.current?.getClientRects().length && !mirrored.current && !pendingJumps.has(sessionId)) {
             if (results3.matches) highlightEverywhere(sessionId, results3);
@@ -26966,7 +27139,7 @@ function createSearchClient(React22) {
           return results3;
         } catch (failure) {
           console.error("[conversation-search] search failed", failure);
-          setResults(EMPTY_RESULTS);
+          setResponse({ key: searchKey, value: EMPTY_RESULTS });
           setError(String(failure && failure.message || failure));
           return EMPTY_RESULTS;
         }
@@ -26977,7 +27150,7 @@ function createSearchClient(React22) {
         clearTimeout(timer);
         queuedSearch.current = null;
       };
-    }, [query, order, nodeStore, running, filters, scope]);
+    }, [query, order, nodeStore, running, filters, scope, composing, searchKey]);
     useEffect17(() => {
       if (!autoLoad) return void 0;
       if (!hasMore) {
@@ -26999,18 +27172,6 @@ function createSearchClient(React22) {
       }, LOAD_PAGE_DELAY_MS);
       return () => clearTimeout(timer);
     }, [autoLoad, hasMore, loadingOlder, requestOlder, t]);
-    const onChange = useCallback12(
-      (event) => {
-        const next = event.target.value;
-        mirrored.current = false;
-        setSelection(null);
-        setLoadingTarget("");
-        pendingJumps.delete(sessionId);
-        setQuery(next);
-        storeQuery(sessionId, next);
-      },
-      [sessionId]
-    );
     const onClear = useCallback12(() => {
       mirrored.current = false;
       setSelection(null);
@@ -27022,14 +27183,13 @@ function createSearchClient(React22) {
       if (input !== null) input.focus();
     }, [sessionId]);
     const items = useMemo7(() => results2.groups.flatMap((group) => group.items), [results2]);
-    const words = results2.words || [];
     const picked = selection?.id ? items.find((item) => item.id === selection.id) : items.find((item) => selection && item.turn === selection.turn && item.role === (selection.kind === "question" ? "user" : "assistant") && (item.seq === selection.seq || anchorMatches(item.anchor, selection.anchor)) && (selection.index == null || item.index === selection.index));
     useLayoutEffect9(() => {
       if (query) panelPositions.set(sessionId, { selection, scope, filters, mirrored: mirrored.current });
       else panelPositions.delete(sessionId);
       if (picked) bodyRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
     }, [sessionId, selection, picked, scope, filters, query]);
-    const onPick = (item, hitWords = words) => {
+    const onPick = (item) => {
       if (!item) return;
       setSelection(item);
       setLoadingTarget(item.id);
@@ -27038,7 +27198,6 @@ function createSearchClient(React22) {
       requestJump(sessionId, {
         ...item,
         kind: item.role === "user" ? "question" : "paragraph",
-        words: hitWords,
         onFinish: (landed) => {
           setLoadingTarget("");
           if (!landed) setError(t("global.jumpFailed"));
@@ -27049,10 +27208,10 @@ function createSearchClient(React22) {
       if (!query.trim()) return;
       const latest = queuedSearch.current?.();
       const hits = latest ? latest.groups.flatMap((group) => group.items) : items;
-      onPick(nextMatch(hits, picked?.id, direction), latest?.words);
+      onPick(nextMatch(hits, picked?.id, direction));
     };
     const onKeyDown = (event) => {
-      if (event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return;
+      if (composing || event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter") {
         event.preventDefault();
         move(event.shiftKey ? -1 : 1);
@@ -27071,7 +27230,9 @@ function createSearchClient(React22) {
     const total = results2.groups.length;
     const showBanner = hasMore;
     let body;
-    if (query.trim() === "") {
+    if (composing || query.trim() && !current2) {
+      body = h3("div", { className: "dsh-csearch-empty", role: "status" }, t(composing ? "global.composing" : "global.loading"));
+    } else if (query.trim() === "") {
       body = h3(
         "div",
         { className: "dsh-csearch-hint" },
@@ -27079,6 +27240,8 @@ function createSearchClient(React22) {
         h3("span", null, t("hint.body")),
         h3("span", { className: "dsh-csearch-build" }, BUILD)
       );
+    } else if (total === 0 && error) {
+      body = null;
     } else if (total === 0) {
       body = h3(
         "div",
@@ -27108,18 +27271,18 @@ function createSearchClient(React22) {
               h3(
                 "span",
                 { className: "dsh-csearch-question", title: group.question },
-                markSegments(segmentsOf(group.question === "" ? t("group.noQuestion") : group.question, words))
+                markSegments(segmentsOf(group.question === "" ? t("group.noQuestion") : group.question, group.questionWords))
               )
             ),
             group.items.map((item) => {
-              const current2 = item === picked;
+              const current3 = item === picked;
               return h3(
                 "button",
                 {
                   type: "button",
-                  className: current2 ? "dsh-csearch-item dsh-csearch-item--picked" : "dsh-csearch-item",
+                  className: current3 ? "dsh-csearch-item dsh-csearch-item--picked" : "dsh-csearch-item",
                   key: item.id,
-                  "aria-current": current2 ? "true" : void 0,
+                  "aria-current": current3 ? "true" : void 0,
                   "data-csearch-row": "",
                   title: t("jump.paraHint"),
                   onClick: () => onPick(item)
@@ -27130,13 +27293,13 @@ function createSearchClient(React22) {
                   h3("span", null, t("role." + item.role)),
                   h3("span", null, item.kind === "file" ? t("file.only") : t("para.index", { index: item.index })),
                   typeof item.hits === "number" && item.hits > 1 ? h3("span", { className: "dsh-csearch-hits" }, t("global.paragraph.hits", { count: item.hits })) : null,
-                  loadingTarget === item.id ? spinner("sm") : current2 ? null : h3("span", { className: "dsh-csearch-go", "aria-hidden": "true" }, h3(IconJump, null))
+                  loadingTarget === item.id ? spinner("sm") : current3 ? null : h3("span", { className: "dsh-csearch-go", "aria-hidden": "true" }, h3(IconJump, null))
                 ),
                 item.kind === "file" ? h3(
                   "span",
                   { className: "dsh-csearch-files" },
                   item.files.map(
-                    (name) => h3("span", { className: "dsh-csearch-file", key: name, title: name }, markSegments(segmentsOf(name, words)))
+                    (name, index) => h3("span", { className: "dsh-csearch-file", key: name, title: name }, markSegments(segmentsOf(name, item.fileWords[index])))
                   )
                 ) : h3("span", { className: "dsh-csearch-snippet" }, markSegments(item.segments))
               );
@@ -27158,12 +27321,11 @@ function createSearchClient(React22) {
           h3("input", {
             ref: inputRef,
             className: "dsh-csearch-input",
-            value: query,
+            ...field,
             placeholder: t("placeholder"),
             spellCheck: false,
             autoComplete: "off",
             "aria-label": t("placeholder"),
-            onChange,
             onKeyDown
           }),
           items.length > 0 && h3(
@@ -27300,6 +27462,7 @@ function createSearchClient(React22) {
     const openTarget = props.openTarget;
     const sessionIndex = useSessions((snapshot) => snapshot.byId);
     const [query, setQuery] = useState16(() => globalMemory.query);
+    const parsedInput = useMemo7(() => parseSearchQuery(query), [query]);
     const [scopeFields, setScopeFields] = useState16(() => Array.isArray(globalMemory.fields) ? globalMemory.fields.slice() : DEFAULT_GLOBAL_FIELD_IDS.slice());
     const [surface, setSurface] = useState16(globalMemory.surface);
     const [supportsSurfaces, setSupportsSurfaces] = useState16(true);
@@ -27309,11 +27472,12 @@ function createSearchClient(React22) {
     const [storageStats, setStorageStats] = useState16(null);
     const [storageLoading, setStorageLoading] = useState16(false);
     const [storageOpen, setStorageOpen] = useState16(() => globalMemory.storageOpen ?? false);
+    const [indexOpen, setIndexOpen] = useState16(() => globalMemory.indexOpen ?? false);
+    const [filtersOpen, setFiltersOpen] = useState16(() => globalMemory.filtersOpen ?? false);
     const [offset, setOffset] = useState16(() => typeof globalMemory.offset === "number" && globalMemory.offset > 0 ? globalMemory.offset : 0);
-    const [status, setStatus] = useState16(() => globalMemory.status);
-    const [result, setResult] = useState16(() => globalMemory.result);
-    const [error, setError] = useState16(() => globalMemory.error);
-    const [expanded, setExpanded] = useState16(() => globalMemory.expanded ?? defaultOpen(globalMemory.result));
+    const [response, setResponse] = useState16(() => globalMemory.response);
+    const [request2, setRequest] = useState16(null);
+    const [expanded, setExpanded] = useState16(() => globalMemory.expanded ?? defaultOpen(response?.value ?? null));
     const [picked, setPicked] = useState16(() => globalMemory.picked);
     const resume = useRef17(globalMemory.position);
     const pageRef = useRef17(null);
@@ -27327,41 +27491,61 @@ function createSearchClient(React22) {
     const [capNotice, setCapNotice] = useState16("");
     const [capError, setCapError] = useState16("");
     const [savingCap, setSavingCap] = useState16(false);
-    const [savingTools, setSavingTools] = useState16(false);
+    const [savingOption, setSavingOption] = useState16(null);
     const [toolsEnabled, setToolsEnabled] = useState16(false);
     const [outputsEnabled, setOutputsEnabled] = useState16(false);
     const [stages, setStages] = useState16(null);
     const [startingUpdate, setStartingUpdate] = useState16(false);
+    const indexBusy = savingCap || savingOption !== null || startingUpdate;
     const [pollSeq, setPollSeq] = useState16(0);
     const capDirtyRef = useRef17(false);
     const actionAbortRef = useRef17(null);
     const storageAbortRef = useRef17(null);
+    const outputToggleRef = useRef17(null);
     const noticeTimerRef = useRef17(null);
     const capInputId = useMemo7(() => "dsh-search-capacity-" + ++capacityInputSequence, []);
     const [includeDeleted, setIncludeDeleted] = useState16(() => globalMemory.includeDeleted ?? false);
     const [revisionUpdated, setRevisionUpdated] = useState16(false);
+    const [pageRestarted, setPageRestarted] = useState16(false);
+    const revealPage = useRef17(false);
     const [build, setBuild] = useState16(null);
     const [indexBuilt, setIndexBuilt] = useState16(null);
     const coreActive = Boolean(stages?.core?.active === true || build?.active === true && (!stages || build.stage === "core"));
     const refreshing = !indexBuilt && (startingUpdate || coreActive);
-    const [readyNotice, setReadyNotice] = useState16(null);
+    const [readyNotice, setReadyNotice] = useState16(false);
     const [pendingRow, setPendingRow] = useState16("");
     useEffect17(() => onOpeningChange((snapshot) => {
       if (!snapshot.active) setPendingRow("");
     }), []);
     const abortRef = useRef17(null);
     const requestSeqRef = useRef17(0);
-    const pageRevisionRef = useRef17(
-      globalMemory.result !== null && typeof globalMemory.result.revision === "number" ? globalMemory.result.revision : null
-    );
+    const pageRevisionRef = useRef17(response?.value?.revision ?? null);
     const inputRef = useRef17(null);
     const bodyRef = useRef17(null);
     const lastQuery = useRef17(query);
-    const debouncedQueryRef = useRef17(query);
+    const searchDue = useRef17(0);
     const savedFilters = useRef17(Boolean(globalMemory.filters));
+    const focusFirstResult = useRef17(null);
+    const { field, composing } = useSearchField(query, (next, source) => {
+      setQuery(next);
+      globalMemory.query = next;
+      resetPage();
+      if (source !== "insertFromPaste" && source !== "insertFromDrop") {
+        searchDue.current = performance.now() + GLOBAL_DEBOUNCE_MS;
+      }
+    });
+    const trimmed = query.trim();
+    const outputSelected = scopeFields.includes("output");
+    const usesOutput = (term) => term.field === "output" || !term.field && outputSelected;
+    const searchesOutput = parsedInput.clauses.some((clause) => clause.positives.some(usesOutput) || clause.negatives.some(usesOutput));
+    const waitingForOutput = searchesOutput && savingOption?.output === true;
+    const searchKey = !trimmed || !scopeFields.length ? null : JSON.stringify([trimmed, scopeFields, filters, includeDeleted, offset, surface, order, searchesOutput && outputsEnabled]);
+    const result = !composing && !waitingForOutput && response?.key === searchKey ? response.value : null;
+    const error = !waitingForOutput && request2?.key === searchKey ? request2.error : "";
+    const status = composing ? "composing" : !searchKey ? "idle" : waitingForOutput ? "loading" : error ? "error" : request2?.key === searchKey ? "loading" : result ? "ready" : "pending";
     useLayoutEffect9(() => {
-      Object.assign(globalMemory, { expanded, syntaxOpen, storageOpen, filters, includeDeleted });
-    }, [expanded, syntaxOpen, storageOpen, filters, includeDeleted]);
+      Object.assign(globalMemory, { expanded, syntaxOpen, storageOpen, filters, includeDeleted, indexOpen, filtersOpen });
+    }, [expanded, syntaxOpen, storageOpen, filters, includeDeleted, indexOpen, filtersOpen]);
     useLayoutEffect9(() => {
       const body2 = bodyRef.current;
       const page = pageRef.current;
@@ -27483,6 +27667,7 @@ function createSearchClient(React22) {
     }
     function handleSaveCapacity(event) {
       event.preventDefault();
+      if (indexBusy) return;
       const parsed = parseMibInput(capInput);
       if (!parsed.ok) {
         setCapNotice("");
@@ -27541,20 +27726,19 @@ function createSearchClient(React22) {
       const setEnabled = output ? setOutputsEnabled : setToolsEnabled;
       const nextEnabled = event.target.checked === true;
       const c = startActionController();
-      setSavingTools(true);
-      setEnabled(nextEnabled);
+      setSavingOption({ output, enabled: nextEnabled });
       setCapError("");
       saveIndexOptions(output ? "includeOutputs" : "includeTools", nextEnabled, c.signal).then(
         (st) => {
           if (c.signal.aborted) return;
-          setSavingTools(false);
+          setSavingOption(null);
+          setEnabled(nextEnabled);
           const info = applyIndexStatus(st, false);
           if (info.next && info.next.active === true) setPollSeq((n) => n + 1);
         },
         (err) => {
           if (!c.signal.aborted) {
-            setSavingTools(false);
-            setEnabled(!nextEnabled);
+            setSavingOption(null);
             setCapError(String(err.message ?? err));
           }
         }
@@ -27564,12 +27748,17 @@ function createSearchClient(React22) {
     useEffect17(() => {
       const previous2 = builtBefore.current;
       builtBefore.current = indexBuilt;
-      if (previous2 !== false || indexBuilt !== true) return void 0;
-      const count2 = build !== null && typeof build.total === "number" ? build.total : 0;
-      setReadyNotice(t("global.ready", { count: count2 }));
-      const timer = setTimeout(() => setReadyNotice(null), 4e3);
+      if (startingUpdate || indexStatus?.error || indexStatus?.unreadable > 0 || result?.coverage?.unreadable > 0) {
+        setReadyNotice(false);
+      } else if (previous2 === false && indexBuilt === true) {
+        setReadyNotice(true);
+      }
+    }, [indexBuilt, startingUpdate, indexStatus, result?.coverage?.unreadable]);
+    useEffect17(() => {
+      if (!readyNotice) return void 0;
+      const timer = setTimeout(() => setReadyNotice(false), 4e3);
       return () => clearTimeout(timer);
-    }, [indexBuilt, build, t]);
+    }, [readyNotice]);
     const refreshStorageStats = useCallback12((externalSignal) => {
       let signal = externalSignal;
       if (!signal) {
@@ -27611,40 +27800,43 @@ function createSearchClient(React22) {
       return () => clearTimeout(timer);
     }, [activityKey, offset, query]);
     useEffect17(() => {
-      if (refreshing || indexError) return void 0;
-      const trimmed = query.trim();
-      const queryChanged = debouncedQueryRef.current !== query;
-      debouncedQueryRef.current = query;
+      if (composing || refreshing || indexError || waitingForOutput) return void 0;
       if (abortRef.current !== null) {
         abortRef.current.abort();
         abortRef.current = null;
       }
       const reqId = ++requestSeqRef.current;
-      if (trimmed === "" || scopeFields.length === 0) {
+      if (!searchKey) {
         pageRevisionRef.current = null;
         setRevisionUpdated(false);
-        setStatus("idle");
-        setResult(null);
-        setError("");
-        globalMemory.status = "idle";
-        globalMemory.result = null;
-        globalMemory.key = null;
-        globalMemory.error = "";
+        setRequest(null);
+        setResponse(null);
+        globalMemory.response = null;
         globalMemory.offset = 0;
         return void 0;
       }
-      const key = JSON.stringify([trimmed, scopeFields, filters, includeDeleted, offset, surface, order]);
-      const sameSearch = key === globalMemory.key;
+      const sameSearch = searchKey === globalMemory.response?.key;
       const controller = new AbortController();
       abortRef.current = controller;
-      const delay = queryChanged ? GLOBAL_DEBOUNCE_MS : 0;
+      const delay = Math.max(0, searchDue.current - performance.now());
       const timer = setTimeout(() => {
         if (controller.signal.aborted || reqId !== requestSeqRef.current) return;
-        setStatus("loading");
+        setRequest({ key: searchKey, error: "" });
+        const last = globalMemory.response?.value;
         fetchGlobalSearch(trimmed, scope, controller.signal, { ...filters, includeDeleted }, offset, DEFAULT_PAGE_SIZE, pageRevisionRef.current, scopeFields, surface, order, needsRefresh.current).then(
           (value) => {
             if (controller.signal.aborted || reqId !== requestSeqRef.current) return;
             if (offset === 0) needsRefresh.current = false;
+            const reordered = (offset > 0 || revealPage.current) && last?.pageOrder && last.pageOrder !== value.pageOrder;
+            if (offset > 0 && (reordered || value.sessions?.length === 0)) {
+              resetPage();
+              revealPage.current = true;
+              setPageRestarted(true);
+              setResponse(null);
+              globalMemory.response = null;
+              return;
+            }
+            if (offset > 0 || reordered) setPageRestarted(Boolean(reordered));
             const nextRevision = value !== null && typeof value.revision === "number" ? value.revision : null;
             if (offset === 0) {
               pageRevisionRef.current = nextRevision;
@@ -27660,23 +27852,16 @@ function createSearchClient(React22) {
               recordRecent(trimmed);
             }
             setRecent(recentQueries.slice());
-            setResult(value);
-            setStatus("ready");
-            setError("");
-            if (!sameSearch) setExpanded(defaultOpen(value));
-            globalMemory.key = key;
-            globalMemory.result = value;
-            globalMemory.status = "ready";
-            globalMemory.error = "";
+            globalMemory.response = { key: searchKey, value };
+            setResponse(globalMemory.response);
+            setRequest(null);
+            if (!sameSearch || !last?.sessions?.length) setExpanded(defaultOpen(value));
             globalMemory.offset = offset;
           },
           (failure) => {
             if (controller.signal.aborted || reqId !== requestSeqRef.current) return;
             const message = failure !== null && typeof failure === "object" && typeof failure.message === "string" ? failure.message : String(failure);
-            setStatus("error");
-            setError(message);
-            globalMemory.status = "error";
-            globalMemory.error = message;
+            setRequest({ key: searchKey, error: message || t("global.error") });
           }
         );
       }, delay);
@@ -27684,7 +27869,7 @@ function createSearchClient(React22) {
         clearTimeout(timer);
         controller.abort();
       };
-    }, [query, scope, scopeFields, tick, filters, offset, refreshing, indexError, includeDeleted, surface, order, outputsEnabled]);
+    }, [query, scope, scopeFields, tick, filters, offset, refreshing, indexError, includeDeleted, surface, order, waitingForOutput, composing, searchKey]);
     const resultWords = useMemo7(() => {
       if (result !== null && Array.isArray(result.highlightWords) && result.highlightWords.length > 0) {
         return result.highlightWords;
@@ -27693,6 +27878,9 @@ function createSearchClient(React22) {
       return extractHighlightWords(source);
     }, [result]);
     const resetPage = useCallback12(() => {
+      searchDue.current = 0;
+      focusFirstResult.current = null;
+      revealPage.current = false;
       resume.current = null;
       globalMemory.position = null;
       globalMemory.picked = "";
@@ -27701,16 +27889,8 @@ function createSearchClient(React22) {
       if (bodyRef.current) bodyRef.current.scrollTop = 0;
       globalMemory.offset = 0;
       setRevisionUpdated(false);
+      setPageRestarted(false);
     }, []);
-    const onChange = useCallback12(
-      (event) => {
-        const next = event.target.value;
-        setQuery(next);
-        globalMemory.query = next;
-        resetPage();
-      },
-      [resetPage]
-    );
     const applyScopeFields = useCallback12(
       (nextFields) => {
         const ordered = ALL_GLOBAL_FIELD_IDS.filter((id) => nextFields.includes(id));
@@ -27735,17 +27915,27 @@ function createSearchClient(React22) {
       const inverted = ALL_GLOBAL_FIELD_IDS.filter((id) => !scopeFields.includes(id));
       applyScopeFields(inverted);
     }, [scopeFields, applyScopeFields]);
-    const chooseScope = useCallback12(
-      (id) => {
-        applyScopeFields(fieldsFromLegacyScope(id));
-      },
-      [applyScopeFields]
-    );
+    function recoverScope() {
+      if (scopeFields.length && !parsedInput.clauses.some((clause) => clause.positives.some((term) => !term.field))) return null;
+      const missing = DEFAULT_GLOBAL_FIELD_IDS.filter((id) => !scopeFields.includes(id) && (id !== "session" || surface === "all"));
+      if (!missing.length) return null;
+      const labels2 = missing.map((id) => t("global.field." + id));
+      const label = !scopeFields.length ? t("global.useDefaults") : missing.length === 1 ? t("global.widenField", { field: labels2[0] }) : t("global.widen");
+      return h3("button", {
+        type: "button",
+        className: "dsh-cg-submit dsh-cg-recover",
+        title: labels2.join(" \xB7 "),
+        onClick: () => {
+          applyScopeFields([...scopeFields, ...missing]);
+          inputRef.current?.focus();
+        }
+      }, label);
+    }
     const insertSyntaxExample = useCallback12(
       (snippet) => {
-        const field = inputRef.current;
-        const start = field?.selectionStart ?? query.length;
-        const end = field?.selectionEnd ?? start;
+        const field2 = inputRef.current;
+        const start = field2?.selectionStart ?? query.length;
+        const end = field2?.selectionEnd ?? start;
         const before = query.slice(0, start).trimEnd();
         const after = query.slice(end).trimStart();
         const next = [before, snippet, after].filter(Boolean).join(" ");
@@ -27762,13 +27952,15 @@ function createSearchClient(React22) {
       [query, resetPage]
     );
     const submit = useCallback12(() => {
+      if (composing || status === "loading") return;
       if (query.trim() === "") {
         const input = inputRef.current;
         if (input !== null && typeof input.focus === "function") input.focus();
         return;
       }
+      searchDue.current = 0;
       setTick((value) => value + 1);
-    }, [query]);
+    }, [query, composing, status]);
     const filtersRef = useRef17(filters);
     filtersRef.current = filters;
     const filterSaveTimer = useRef17(null);
@@ -27903,14 +28095,27 @@ function createSearchClient(React22) {
         controller.abort();
       };
     }, []);
+    useLayoutEffect9(() => {
+      if (!focusFirstResult.current || status === "pending" || status === "loading") return;
+      if (status === "ready" && focusFirstResult.current === searchKey && document.activeElement === inputRef.current) {
+        moveRowFocus(bodyRef.current, "first");
+      }
+      focusFirstResult.current = null;
+    }, [status, searchKey]);
     const onKeyDown = useCallback12(
       (event) => {
-        if (event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return;
+        if (composing || event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return;
         if (event.key === "Enter") {
           event.preventDefault();
           submit();
         }
         if (event.key === "ArrowDown") {
+          if (!result && (status === "pending" || status === "loading")) {
+            event.preventDefault();
+            focusFirstResult.current = searchKey;
+            if (status === "pending") submit();
+            return;
+          }
           if (moveRowFocus(bodyRef.current, 1)) {
             event.preventDefault();
             return;
@@ -27923,7 +28128,7 @@ function createSearchClient(React22) {
           resetPage();
         }
       },
-      [query, submit, resetPage]
+      [query, submit, resetPage, composing, status, searchKey, result]
     );
     const toggle = useCallback12((key) => {
       setExpanded((current2) => {
@@ -27964,7 +28169,7 @@ function createSearchClient(React22) {
           {
             seq: question.seq,
             kind: "question",
-            words: session.highlightWords ?? resultWords,
+            words: question.highlightWords ?? session.highlightWords ?? resultWords,
             anchor: question.anchor,
             turn: question.number,
             logicalTurn: question.logicalTurn,
@@ -27987,7 +28192,7 @@ function createSearchClient(React22) {
           {
             seq: paragraph.seq,
             kind: "paragraph",
-            words: session.highlightWords ?? resultWords,
+            words: paragraph.highlightWords ?? paragraph.fileWords?.flat() ?? session.highlightWords ?? resultWords,
             anchor: paragraph.anchor,
             paragraph: paragraph.anchor,
             index: paragraph.index,
@@ -28052,7 +28257,8 @@ function createSearchClient(React22) {
       const extraField = paragraph.kind === "summary" || paragraph.kind === "output";
       const traceOnly = paragraph.surface && (extraField || paragraph.surface !== "current" || errorOnly);
       const editedFile = fileOnly && paragraph.edited === true;
-      const segments = segmentsOf(typeof paragraph.text === "string" ? paragraph.text : "", session.highlightWords ?? resultWords);
+      const words = paragraph.highlightWords ?? session.highlightWords ?? resultWords;
+      const segments = segmentsOf(typeof paragraph.text === "string" ? paragraph.text : "", words);
       return h3(
         "button",
         {
@@ -28083,7 +28289,7 @@ function createSearchClient(React22) {
           { className: "dsh-cg-files" },
           files.map((name, idx) => {
             const fullPath = filePaths[idx] || name;
-            return h3("span", { className: "dsh-cg-file", "data-kind": "out", key: name + ":" + idx, title: fullPath }, markSegments(segmentsOf(name, session.highlightWords ?? resultWords)));
+            return h3("span", { className: "dsh-cg-file", "data-kind": "out", key: name + ":" + idx, title: fullPath }, markSegments(segmentsOf(name, paragraph.fileWords?.[idx] ?? words)));
           })
         ) : h3("span", { className: "dsh-cg-snippet" }, markSegments(segments)),
         traceOnly ? traceInfo(session, paragraph) : null
@@ -28094,7 +28300,7 @@ function createSearchClient(React22) {
       const open = expanded.has(openKey);
       const paragraphs = Array.isArray(question.paragraphs) ? question.paragraphs : [];
       const inputFiles = Array.isArray(question.inputFiles) ? question.inputFiles : [];
-      const hidden = typeof question.paragraphTotal === "number" ? question.paragraphTotal - paragraphs.length : 0;
+      const hidden = question.omittedMatches ?? 0;
       const expandable = paragraphs.length > 0;
       const traceOnly = question.surface && question.surface !== "current";
       const label = h3(
@@ -28106,7 +28312,7 @@ function createSearchClient(React22) {
       const text = h3(
         "span",
         { className: "dsh-cg-q-text", title: question.text },
-        markSegments(segmentsOf(question.text === "" ? t("global.question.empty") : question.text, session.highlightWords ?? resultWords))
+        markSegments(segmentsOf(question.text === "" ? t("global.question.empty") : question.text, question.highlightWords ?? session.highlightWords ?? resultWords))
       );
       const head = h3("button", {
         type: "button",
@@ -28142,11 +28348,11 @@ function createSearchClient(React22) {
             "span",
             { className: "dsh-cg-files" },
             inputFiles.map(
-              (name) => h3(
+              (name, idx) => h3(
                 "span",
                 { className: "dsh-cg-file", "data-kind": "in", key: name, title: t("global.file.input") + ": " + name },
                 t("global.file.input") + ": ",
-                markSegments(segmentsOf(name, session.highlightWords ?? resultWords))
+                markSegments(segmentsOf(name, question.fileWords?.[idx] ?? session.highlightWords ?? resultWords))
               )
             )
           )
@@ -28161,7 +28367,20 @@ function createSearchClient(React22) {
       const path = displayPath(session.cwd);
       const questions = Array.isArray(session.questions) ? session.questions : [];
       const canExpand = questions.length > 0;
-      let hits = session.matched ? 1 : 0;
+      const words = session.highlightWords ?? resultWords;
+      const { title: titleWords, note: noteWords, tag: tagWords } = session.fieldWords ?? { title: session.matched ? words : [] };
+      const note = noteWords?.length ? session.noteMatch : "";
+      const tags = tagWords?.length ? session.tagMatches : [];
+      const details = Boolean(note || tags.length);
+      const titleHit = titleWords.length > 0;
+      const headline = titleHit ? markSegments(segmentsOf(title, titleWords)) : title;
+      const detailRow = (label, text, highlights) => h3(
+        "div",
+        { className: "dsh-cg-detail" },
+        h3("span", { className: "dsh-cg-detail-label" }, t(label)),
+        h3("span", { className: "dsh-cg-snippet", title: text }, markSegments(segmentsOf(text, highlights)))
+      );
+      let hits = Number(titleHit) + Number(Boolean(note)) + tags.length + (session.omittedHits ?? 0);
       let snippetCount = 0;
       for (const question of questions) {
         if (question.matched) hits += 1;
@@ -28175,55 +28394,61 @@ function createSearchClient(React22) {
           className: canExpand ? "dsh-cg-session" : "dsh-cg-session dsh-cg-session--title-only",
           key: session.id,
           "data-open": open ? "true" : "false",
-          "data-match-kind": canExpand ? "content" : "title"
+          "data-match-kind": canExpand ? "content" : details ? "metadata" : titleHit ? "title" : "filter"
         },
         h3(
           "div",
-          { className: "dsh-cg-session-top" },
-          canExpand ? h3(
-            "button",
-            {
-              type: "button",
-              className: "dsh-cg-toggle",
-              "data-csearch-row": "",
-              "aria-expanded": open,
-              title: open ? t("collapse") : t("expand"),
-              onClick: () => toggle(openKey)
-            },
-            pendingRow === "s:" + session.id ? spinner("sm") : h3(IconCaret, { className: "dsh-cg-caret", open }),
-            h3("span", { className: "dsh-cg-session-title", title }, markSegments(segmentsOf(title, session.highlightWords ?? resultWords)))
-          ) : h3(
-            "button",
-            {
-              type: "button",
-              className: "dsh-cg-toggle",
-              "data-csearch-row": "",
-              title: t("global.session.open"),
-              "aria-current": picked === openKey ? "true" : void 0,
-              disabled: session.deleted === true,
-              onClick: () => openSession(session)
-            },
-            pendingRow === "s:" + session.id ? spinner("sm") : h3("span", { className: "dsh-cg-caret-space" }),
-            h3("span", { className: "dsh-cg-session-title", title }, markSegments(segmentsOf(title, session.highlightWords ?? resultWords)))
-          ),
-          session.origin === "side" ? h3("span", { className: "dsh-cg-kind-pill", title: session.parentSession }, "\u4FA7\u804A") : null,
-          !canExpand && session.matched ? h3("span", { className: "dsh-cg-kind-pill dsh-cg-kind-pill--title" }, t("global.badge.titleOnly")) : null,
-          hits > 0 ? h3("span", { className: "dsh-cg-hits" }, t("global.resultCount", { count: hits })) : null,
-          session.deleted ? h3("span", { className: "dsh-cg-kind-pill" }, t("global.deleted")) : h3("button", { type: "button", className: "dsh-cg-open", "aria-current": canExpand && picked === openKey ? "true" : void 0, onClick: () => openSession(session) }, t("open"))
-        ),
-        h3(
-          "div",
-          { className: "dsh-cg-session-sub" },
-          path === "" ? null : h3("span", { className: "dsh-cg-path", title: session.cwd }, path),
-          path === "" ? null : h3("span", { className: "dsh-cg-dot" }),
+          { className: "dsh-cg-session-heading" },
           h3(
-            "span",
-            null,
-            t("global.session.counts", { questions: session.questionTotal, paragraphs: session.paragraphTotal })
+            "div",
+            { className: "dsh-cg-session-top" },
+            canExpand ? h3(
+              "button",
+              {
+                type: "button",
+                className: "dsh-cg-toggle",
+                "data-csearch-row": "",
+                "aria-expanded": open,
+                title: open ? t("collapse") : t("expand"),
+                onClick: () => toggle(openKey)
+              },
+              pendingRow === "s:" + session.id ? spinner("sm") : h3(IconCaret, { className: "dsh-cg-caret", open }),
+              h3("span", { className: "dsh-cg-session-title", title }, headline)
+            ) : h3(
+              "button",
+              {
+                type: "button",
+                className: "dsh-cg-toggle",
+                "data-csearch-row": "",
+                title: t("global.session.open"),
+                "aria-current": picked === openKey ? "true" : void 0,
+                disabled: session.deleted === true,
+                onClick: () => openSession(session)
+              },
+              pendingRow === "s:" + session.id ? spinner("sm") : h3("span", { className: "dsh-cg-caret-space" }),
+              h3("span", { className: "dsh-cg-session-title", title }, headline)
+            ),
+            session.origin === "side" ? h3("span", { className: "dsh-cg-kind-pill", title: session.parentSession }, "\u4FA7\u804A") : null,
+            !canExpand && titleHit && !details ? h3("span", { className: "dsh-cg-kind-pill dsh-cg-kind-pill--title" }, t("global.badge.titleOnly")) : null,
+            hits > 0 ? h3("span", { className: "dsh-cg-hits" }, t("global.resultCount", { count: hits })) : null,
+            session.deleted ? h3("span", { className: "dsh-cg-kind-pill dsh-cg-deleted" }, t("global.deleted")) : h3("button", { type: "button", className: "dsh-cg-open", "aria-current": canExpand && picked === openKey ? "true" : void 0, onClick: () => openSession(session) }, t("open"))
           ),
-          canExpand && (questions.length > 0 || snippetCount > 0) ? h3("span", { className: "dsh-cg-dot" }) : null,
-          canExpand && (questions.length > 0 || snippetCount > 0) ? h3("span", null, t("global.matchSummary", { turns: questions.length, snippets: snippetCount })) : null
+          h3(
+            "div",
+            { className: "dsh-cg-session-sub" },
+            path === "" ? null : h3("span", { className: "dsh-cg-path", title: session.cwd }, h3("bdi", { dir: "ltr" }, path)),
+            path === "" ? null : h3("span", { className: "dsh-cg-dot" }),
+            h3(
+              "span",
+              null,
+              t("global.session.counts", { questions: session.questionTotal, paragraphs: session.paragraphTotal })
+            ),
+            canExpand && (questions.length > 0 || snippetCount > 0) ? h3("span", { className: "dsh-cg-dot" }) : null,
+            canExpand && (questions.length > 0 || snippetCount > 0) ? h3("span", null, t("global.matchSummary", { turns: questions.length, snippets: snippetCount })) : null
+          )
         ),
+        note ? detailRow("global.field.note", note, noteWords) : null,
+        tags.length ? detailRow("global.field.tag", tags.join(" \xB7 "), tagWords) : null,
         open && canExpand ? h3("div", { className: "dsh-cg-questions" }, questions.map((question) => questionBlock(session, question))) : null
       );
     };
@@ -28242,11 +28467,22 @@ function createSearchClient(React22) {
     const pageTo = activeOffset + sessions.length;
     const currentPage = Math.floor(activeOffset / effectivePageSize) + 1;
     const totalPages = Math.max(currentPage, Math.ceil(Math.max(totalMatches, pageTo) / effectivePageSize));
+    useLayoutEffect9(() => {
+      if (!revealPage.current || status !== "ready" || result?.offset !== offset) return;
+      revealPage.current = false;
+      const body2 = bodyRef.current;
+      const page = pageRef.current;
+      if (!body2 || !page) return;
+      body2.scrollTop = 0;
+      if (getComputedStyle(page).overflowY === "auto") page.scrollTop = body2.offsetTop;
+      if (document.activeElement === document.body || body2.contains(document.activeElement)) {
+        body2.querySelector("[data-csearch-row]:not(:disabled)")?.focus({ preventScroll: true });
+      }
+    }, [offset, result, status]);
     const scrollBodyTop = useCallback12(() => {
       globalMemory.picked = "";
       setPicked("");
-      const el = bodyRef.current;
-      if (el !== null && typeof el.scrollTop === "number") el.scrollTop = 0;
+      revealPage.current = true;
     }, []);
     const goPrevPage = useCallback12(() => {
       if (status === "loading" || activeOffset <= 0) return;
@@ -28269,7 +28505,8 @@ function createSearchClient(React22) {
         const isTitleOnly = !Array.isArray(session.questions) || session.questions.length === 0;
         if (result.order !== "relevance" && isTitleOnly && !sepInserted && contentCount > 0 && titleOnlyCount > 0) {
           sepInserted = true;
-          items.push(h3("div", { className: "dsh-cg-section-sep", key: "sep:title-only" }, t("global.section.titleOnly")));
+          const details = sessions.some((s) => !s.questions?.length && (s.noteMatch || s.tagMatches?.length));
+          items.push(h3("div", { className: "dsh-cg-section-sep", key: "sep:title-only" }, t(details ? "global.section.details" : "global.section.titleOnly")));
         }
         items.push(sessionBlock(session));
       }
@@ -28293,6 +28530,7 @@ function createSearchClient(React22) {
       h3("span", { className: "dsh-cg-progress-text" }, t("global.progress", { done: build.done, total: build.total }))
     ) : null;
     const building = build !== null && build.active === true;
+    const [indexDot, indexLabel] = indexIndicator(indexStatus, building || startingUpdate, indexError, coverage?.unreadable, indexBuilt);
     const indexUnknown = indexBuilt === null && build === null;
     const firstBuild = !result && (indexUnknown || indexBuilt !== true && (refreshing || status === "loading"));
     const migrateStage = stages && stages.migrate ? stages.migrate : null;
@@ -28339,10 +28577,12 @@ function createSearchClient(React22) {
     const coverageBadge = coverage !== null ? (() => {
       const indexed = Number(coverage.indexed) || 0;
       const total = Number(coverage.total) || indexed;
-      const unreadable = Number(coverage.unreadable) || 0;
+      const retained = Number(coverage.retained) || 0;
+      const unreadable = Math.max(0, (Number(coverage.unreadable) || 0) - retained);
       const limited = Number(coverage.limited) || 0;
-      const hasWarn = unreadable > 0 || limited > 0;
-      const titleText = t("global.coverage.title", { indexed, total, unreadable, limited });
+      const hasWarn = unreadable > 0 || limited > 0 || retained > 0;
+      const warning = retained ? t("global.coverage.retained", { count: retained }) : "";
+      const titleText = [t("global.coverage.title", { indexed, total, unreadable, limited }), warning].filter(Boolean).join(" \xB7 ");
       return h3(
         "span",
         {
@@ -28353,6 +28593,7 @@ function createSearchClient(React22) {
         h3("span", { className: "dsh-cg-coverage-dot", "aria-hidden": "true" }),
         h3("span", null, t("global.coverage.ratio", { indexed, total })),
         unreadable > 0 ? h3("span", { className: "dsh-cg-coverage-flag" }, t("global.coverage.unreadable", { count: unreadable })) : null,
+        retained > 0 ? h3("span", { className: "dsh-cg-coverage-flag", role: "status" }, warning) : null,
         limited > 0 ? h3("span", { className: "dsh-cg-coverage-flag" }, t("global.coverage.limited", { count: limited })) : null
       );
     })() : null;
@@ -28392,8 +28633,34 @@ function createSearchClient(React22) {
         )
       )
     ) : null;
+    const outputOff = !waitingForOutput && !outputsEnabled && (searchesOutput || !trimmed && outputSelected);
+    const outputRequired = outputOff && parsedInput.clauses.length > 0 && parsedInput.clauses.every((clause) => clause.positives.some((term) => term.field === "output" || !term.field && scopeFields.length === 1 && scopeFields[0] === "output"));
+    const showOutputState = outputRequired && result && !sessions.length && !coverage?.unreadable && !coverage?.limited;
+    const widerScope = showOutputState ? recoverScope() : null;
+    const outputSettings = outputOff && h3("button", {
+      type: "button",
+      className: showOutputState && !widerScope ? "dsh-cg-submit dsh-cg-recover" : "dsh-cg-link",
+      "aria-controls": capInputId + "-output",
+      disabled: indexBusy || indexStatus === null,
+      onClick: () => {
+        setIndexOpen(true);
+        requestAnimationFrame(() => {
+          outputToggleRef.current?.focus({ preventScroll: true });
+          outputToggleRef.current?.scrollIntoView({ block: "nearest" });
+        });
+      }
+    }, t("global.outputSettings"));
     let body;
-    if (query.trim() === "" || status === "idle") {
+    if (composing) {
+      body = h3("div", { className: "dsh-cg-state", role: "status" }, t("global.composing"));
+    } else if (scopeFields.length === 0) {
+      body = h3(
+        "div",
+        { className: "dsh-cg-state", role: "status" },
+        h3("strong", null, t("scope.noneHint")),
+        recoverScope()
+      );
+    } else if (status === "idle") {
       body = h3(
         "div",
         { className: "dsh-cg-state" },
@@ -28420,8 +28687,31 @@ function createSearchClient(React22) {
       body = h3(
         "div",
         { className: "dsh-cg-state", role: "status", "aria-live": "polite" },
-        h3("div", { className: "dsh-cg-state dsh-cg-state--row" }, spinner(), h3("span", null, t("global.loading"))),
+        h3("div", { className: "dsh-cg-state dsh-cg-state--row" }, spinner(), h3("span", null, t(waitingForOutput ? "indexSaving" : "global.loading"))),
         buildBar
+      );
+    } else if (showOutputState) {
+      body = h3(
+        "div",
+        { className: "dsh-cg-state", role: "status" },
+        h3("strong", null, t("global.outputOff")),
+        h3("span", null, t("global.outputTip")),
+        widerScope,
+        outputSettings
+      );
+    } else if (sessions.length === 0 && (coverage?.unreadable > 0 || coverage?.limited > 0)) {
+      const canRetry = coverage.unreadable > 0 && !isIndexFull(indexStatus);
+      body = h3(
+        "div",
+        { className: "dsh-cg-state", role: "status" },
+        h3("strong", null, t("global.partialEmpty")),
+        h3("span", null, t(coverage.unreadable > 0 ? "global.partialBody" : "global.limitedBody")),
+        canRetry ? h3("button", {
+          type: "button",
+          className: "dsh-cg-submit dsh-cg-recover",
+          disabled: building || indexBusy || indexStatus === null,
+          onClick: handleManualUpdate
+        }, t(building || startingUpdate ? "indexUpdating" : "global.partialRetry")) : null
       );
     } else if (sessions.length === 0) {
       body = h3(
@@ -28429,7 +28719,7 @@ function createSearchClient(React22) {
         { className: "dsh-cg-state", role: "status" },
         h3("strong", null, t("global.empty")),
         h3("span", null, t("global.emptyBody")),
-        scope === "all" ? null : h3("button", { type: "button", className: "dsh-cg-submit", onClick: () => chooseScope("all") }, t("global.widen"))
+        recoverScope()
       );
     } else {
       body = h3(
@@ -28450,6 +28740,17 @@ function createSearchClient(React22) {
     const combinedBytes = indexBytes !== null && sessionBytes !== null ? indexBytes + sessionBytes : null;
     const indexUsagePct = indexStatus && typeof indexStatus.maxBytes === "number" && indexStatus.maxBytes > 0 && indexBytes !== null ? Math.min(100, Math.round(indexBytes / indexStatus.maxBytes * 100)) : null;
     const topWorkspaces = storageStats && Array.isArray(storageStats.workspaces) ? storageStats.workspaces.slice(0, 5) : [];
+    const selectedFields = scopeFields.join() === DEFAULT_GLOBAL_FIELD_IDS.join() ? t("global.defaultFields") : GLOBAL_SCOPE_FIELDS.filter((option) => scopeFields.includes(option.id)).map((option) => t(option.label)).join(" \xB7 ");
+    const periods = filterPeriods(t, {
+      ...filters,
+      since: parsedInput.since || filters.since,
+      until: parsedInput.until || filters.until
+    });
+    const optionSummary = [
+      supportsSurfaces && surface !== "all" && t("global." + surface),
+      order !== "time" && t("global." + order),
+      includeDeleted && t("global.includeDeleted")
+    ].filter(Boolean);
     const syntaxExamples = [
       { code: '"exact phrase"', desc: "\u7CBE\u786E\u77ED\u8BED" },
       { code: "\u53D1\u5E03 AND \u56DE\u6EDA", desc: "\u540C\u65F6\u5305\u542B" },
@@ -28460,6 +28761,8 @@ function createSearchClient(React22) {
       { code: "error:timeout", desc: "\u6309\u62A5\u9519\u4FE1\u606F" },
       { code: "summary:\u90E8\u7F72", desc: t("global.field.summary") },
       { code: "output:warning", desc: t("global.field.output") },
+      { code: "note:\u590D\u6838", desc: t("global.field.note") },
+      { code: "tag:\u9879\u76EE", desc: t("global.field.tag") },
       { code: "is:side", desc: "\u4EC5\u4FA7\u804A" },
       { code: "title:\u641C\u7D22", desc: "\u6309\u4F1A\u8BDD\u6807\u9898" },
       { code: "q:\u8F93\u5165", desc: "\u6309\u7528\u6237\u8F93\u5165" },
@@ -28471,7 +28774,11 @@ function createSearchClient(React22) {
     return h3(
       "div",
       { className: "dsh-cg-page", ref: pageRef },
-      readyNotice === null ? null : h3("div", { className: "dsh-cg-toast", role: "status", "aria-live": "polite" }, readyNotice),
+      !readyNotice || indexDot !== "ready" || typeof indexStatus?.sessions !== "number" ? null : h3(
+        "div",
+        { className: "dsh-cg-toast", role: "status", "aria-live": "polite" },
+        t("global.ready", { count: coverage?.indexed ?? indexStatus.sessions })
+      ),
       h3(
         "div",
         { className: "dsh-cg-head" },
@@ -28480,11 +28787,29 @@ function createSearchClient(React22) {
           { className: "dsh-cg-head-text" },
           h3("h1", { className: "dsh-cg-title" }, t("global.title")),
           h3("p", { className: "dsh-cg-sub" }, t("global.subtitle"))
+        ),
+        h3(
+          "button",
+          {
+            type: "button",
+            className: "dsh-cg-compact dsh-cg-index-toggle",
+            "aria-expanded": indexOpen,
+            "aria-controls": capInputId + "-settings",
+            "aria-label": t("global.indexSettings") + " \xB7 " + t(indexLabel),
+            onClick: () => setIndexOpen((open) => !open)
+          },
+          h3("span", { className: "dsh-cg-index-dot dsh-cg-index-dot--" + indexDot, "aria-hidden": "true" }),
+          t(indexLabel),
+          h3(IconCaret, { className: "dsh-cg-caret", open: indexOpen })
         )
       ),
+      !indexOpen && (capError || capNotice) ? h3("div", {
+        className: "dsh-cg-compact dsh-cg-index-msg dsh-cg-index-msg--" + (capError ? "err" : "ok"),
+        role: capError ? "alert" : "status"
+      }, capError || capNotice) : null,
       h3(
         "section",
-        { className: "dsh-cg-storage-wrap", "aria-label": t("spacePanelTitle") },
+        { className: "dsh-cg-storage-wrap", id: capInputId + "-settings", "data-folded": !indexOpen, "aria-label": t("spacePanelTitle") },
         h3(
           "div",
           { className: "dsh-cg-storage-bar" },
@@ -28495,10 +28820,10 @@ function createSearchClient(React22) {
               "span",
               { className: "dsh-cg-storage-chip" },
               h3("span", {
-                className: "dsh-cg-index-dot " + (building || startingUpdate ? "dsh-cg-index-dot--active" : capError ? "dsh-cg-index-dot--err" : isIndexFull(indexStatus) ? "dsh-cg-index-dot--full" : indexBuilt ? "dsh-cg-index-dot--ready" : ""),
+                className: "dsh-cg-index-dot " + (indexDot ? "dsh-cg-index-dot--" + indexDot : ""),
                 "aria-hidden": "true"
               }),
-              h3("span", { className: "dsh-cg-index-stat" }, building || startingUpdate ? t("indexUpdating") : isIndexFull(indexStatus) ? t("indexFull") : indexBuilt ? t("indexReady") : t("indexIdle")),
+              h3("span", { className: "dsh-cg-index-stat" }, t(indexLabel)),
               h3("span", { className: "dsh-cg-index-size" }, indexStatus ? formatIndexBytes(indexStatus.dbBytes) + " / " + (indexStatus.maxBytes === null ? t("indexUnlimited") : formatIndexBytes(indexStatus.maxBytes)) : "\u2014")
             ),
             h3("span", { className: "dsh-cg-storage-sep", "aria-hidden": "true" }, "\xB7"),
@@ -28526,8 +28851,8 @@ function createSearchClient(React22) {
               { className: "dsh-cg-tools-toggle", title: t("indexToolsToggleTip") },
               h3("input", {
                 type: "checkbox",
-                checked: toolsEnabled,
-                disabled: savingTools || indexStatus === null,
+                checked: savingOption?.output === false ? savingOption.enabled : toolsEnabled,
+                disabled: indexBusy || indexStatus === null,
                 onChange: handleToggleTools
               }),
               h3("span", null, t("indexToolsToggle"))
@@ -28537,8 +28862,11 @@ function createSearchClient(React22) {
               { className: "dsh-cg-tools-toggle", title: t("global.outputTip") },
               h3("input", {
                 type: "checkbox",
-                checked: outputsEnabled,
-                disabled: savingTools || indexStatus === null,
+                id: capInputId + "-output",
+                ref: outputToggleRef,
+                checked: savingOption?.output === true ? savingOption.enabled : outputsEnabled,
+                disabled: indexBusy || indexStatus === null,
+                "aria-description": t("global.outputTip"),
                 onChange: (event) => handleToggleTools(event, true)
               }),
               h3("span", null, t("global.outputIndex"))
@@ -28558,7 +28886,7 @@ function createSearchClient(React22) {
               {
                 type: "button",
                 className: "dsh-cg-index-btn dsh-cg-index-btn--primary",
-                disabled: building || startingUpdate || savingCap || indexStatus === null,
+                disabled: building || indexBusy || indexStatus === null,
                 onClick: () => {
                   handleManualUpdate();
                   refreshStorageStats();
@@ -28614,7 +28942,7 @@ function createSearchClient(React22) {
                     placeholder: t("indexBlankHint"),
                     title: t("indexBlankHint"),
                     "aria-label": t("indexLimitAria"),
-                    disabled: savingCap || building || startingUpdate,
+                    disabled: indexBusy || building,
                     onChange: (e) => {
                       capDirtyRef.current = true;
                       setCapError("");
@@ -28624,7 +28952,7 @@ function createSearchClient(React22) {
                   }),
                   h3("span", { className: "dsh-cg-index-unit", "aria-hidden": "true" }, "MiB")
                 ),
-                h3("button", { type: "submit", className: "dsh-cg-index-btn", disabled: building || startingUpdate || savingCap || indexStatus === null }, t(savingCap ? "indexSaving" : "indexSave"))
+                h3("button", { type: "submit", className: "dsh-cg-index-btn", disabled: building || indexBusy || indexStatus === null }, t(savingCap ? "indexSaving" : "indexSave"))
               )
             ),
             h3(
@@ -28677,7 +29005,7 @@ function createSearchClient(React22) {
       ),
       h3(
         "div",
-        { className: "dsh-cg-bar" },
+        { className: "dsh-cg-bar", "data-folded": !filtersOpen },
         h3(
           "div",
           { className: "dsh-cg-row" },
@@ -28688,14 +29016,16 @@ function createSearchClient(React22) {
             h3("input", {
               ref: inputRef,
               className: "dsh-cg-input",
-              value: query,
+              ...field,
               placeholder: t("global.placeholder"),
               spellCheck: false,
               autoComplete: "off",
               autoFocus: !resume.current,
               "aria-label": t("global.placeholder"),
               disabled: false,
-              onChange,
+              onBlur: () => {
+                focusFirstResult.current = null;
+              },
               onKeyDown
             }),
             query === "" ? null : h3(
@@ -28721,7 +29051,7 @@ function createSearchClient(React22) {
             {
               type: "button",
               className: "dsh-cg-submit",
-              disabled: firstBuild || status === "loading" || scopeFields.length === 0,
+              disabled: firstBuild || composing || status === "loading" || scopeFields.length === 0,
               onClick: submit
             },
             h3(IconSearch, { size: 14 }),
@@ -28762,6 +29092,28 @@ function createSearchClient(React22) {
             )
           )
         ) : null,
+        h3(
+          "button",
+          {
+            type: "button",
+            className: "dsh-cg-compact dsh-cg-filter-toggle",
+            "aria-expanded": filtersOpen,
+            onClick: () => setFiltersOpen((open) => !open)
+          },
+          h3("span", { className: "dsh-cg-compact-label" }, t("filters.label")),
+          h3(
+            "span",
+            { className: "dsh-cg-compact-summary" },
+            selectedFields || t("scope.none"),
+            periods.map((part) => h3("span", { key: part, className: "dsh-cg-period" }, " \xB7 " + part)),
+            h3(
+              "span",
+              { className: "dsh-cg-summary-options" },
+              optionSummary.map((part) => h3("span", { key: part, className: "dsh-cg-period" }, " \xB7 " + part))
+            )
+          ),
+          h3(IconCaret, { className: "dsh-cg-caret", open: filtersOpen })
+        ),
         h3(
           "div",
           { className: "dsh-cg-scopes", role: "group", "aria-label": t("global.scope.label") },
@@ -28832,7 +29184,7 @@ function createSearchClient(React22) {
             " ",
             t("global.includeDeleted")
           ),
-          !outputsEnabled && (scopeFields.includes("output") || result?.coverage?.outputDisabled) ? h3("span", { className: "dsh-cg-scope-warn", role: "status" }, t("global.outputOff")) : null
+          outputOff && !showOutputState ? h3("span", { className: "dsh-cg-scope-warn", role: "status" }, t("global.outputOff"), outputSettings) : null
         )
       ),
       h3(
@@ -28842,6 +29194,7 @@ function createSearchClient(React22) {
         stats === null && coverageBadge === null ? null : h3(
           "div",
           { className: "dsh-cg-stats", "aria-live": "polite" },
+          pageRestarted ? h3("span", { className: "dsh-cg-coverage-flag", role: "status" }, t("global.pageRestarted")) : null,
           stats === null ? null : h3(
             "span",
             { className: "dsh-cg-stats-text" },
@@ -28855,18 +29208,18 @@ function createSearchClient(React22) {
           coverageBadge !== null ? coverageBadge : stats !== null ? h3("span", { className: "dsh-cg-stats-text" }, t("global.indexed", { count: stats.indexed })) : null,
           /* Debug only: the numbers the next performance round has to move. */
           debugEnabled() && stats !== null ? h3("span", { className: "dsh-cg-stats-text" }, `build ${stats.buildMs || 0}ms \xB7 match ${stats.matchMs || 0}ms \xB7 jump ${jumpTiming.lastMs}ms`) : null,
-          h3("span", { className: "dsh-cg-stats-text" }, t("global.scopeHint." + scope)),
-          h3("span", { className: "dsh-cg-stats-text" }, filtersSummary(t, filters)),
+          h3("span", { className: "dsh-cg-stats-text" }, t("global.scopeHint." + (!parsedInput.empty && !parsedInput.clauses.length ? "filterOnly" : scope))),
+          h3("span", { className: "dsh-cg-stats-text dsh-cg-active-window" }, periods.join(" \xB7 ")),
           status === "loading" && !refreshing ? h3("span", { className: "dsh-cg-pulse" }, spinner("sm"), t("global.loading")) : null,
           stats !== null && stats.truncated && !showPager ? h3("span", { className: "dsh-cg-stats-text" }, t("global.truncated", { count: stats.sessions })) : null,
-          sessions.length === 0 ? null : h3(
+          contentCount === 0 ? null : h3(
             "span",
             { className: "dsh-cg-stats-actions" },
             h3("button", { type: "button", className: "dsh-cg-link", onClick: expandAll }, t("expandAll")),
             h3("button", { type: "button", className: "dsh-cg-link", onClick: collapseAll }, t("collapseAll"))
           )
         ),
-        stats === null || sessions.length === 0 ? null : h3("div", { className: "dsh-cg-legend" }, t("global.legend")),
+        stats === null || contentCount === 0 ? null : h3("div", { className: "dsh-cg-legend" }, t("global.legend")),
         indexError ? h3(
           "div",
           { className: "dsh-cg-state", role: "alert" },
