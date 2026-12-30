@@ -76,6 +76,52 @@
   },
   "plugins": [
     {
+      "name": "dsh-update-center",
+      "versions": [
+        {
+          "version": "0.2.0",
+          "publishTimestamp": 1798632624,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "commit": "cc7bfd4e56794da48c80ca8bfa806ab85770511f",
+            "path": "packages/dsh-update-center"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1"
+          }
+        }
+      ],
+      "author": "MindCastlePlayground",
+      "title": {
+        "zh": "插件更新中心",
+        "en": "Plugin Update Center"
+      },
+      "description": {
+        "zh": "集中检查已安装的插件，支持批量预下载、热更新和回退。",
+        "en": "Check installed plugins, predownload packages, apply live updates and roll back."
+      },
+      "repository": {
+        "url": "https://github.com/MindCastlePlayground/dsh-plugins"
+      },
+      "metadata": {
+        "category": "chat",
+        "labels": [
+          "local"
+        ],
+        "keywords": [
+          "更新中心",
+          "插件更新",
+          "插件管理",
+          "批量更新",
+          "回退",
+          "update-center"
+        ]
+      },
+      "homepage": "https://github.com/MindCastlePlayground/dsh-plugins/releases/tag/v0.2.0",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCI+CiAgPHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiByeD0iMTIiIGZpbGw9IiM1NTU3ZDkiLz4KICA8ZyBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjIuNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBmaWxsPSJub25lIj4KICAgIDxwYXRoIGQ9Ik0zMC42IDE1YTExLjggMTEuOCAwIDEgMCAuMSAxME0zMSA4djdoLTciLz4KICAgIDxwYXRoIGQ9Ik0yMCAxNHYxMm0tNS01IDUgNSA1LTUiLz4KICA8L2c+Cjwvc3ZnPgo="
+    },
+    {
       "name": "dsh-session-workbench",
       "title": {
         "zh": "会话工作台",
