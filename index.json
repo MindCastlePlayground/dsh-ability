@@ -83,7 +83,7 @@
           "publishTimestamp": 1798632624,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "cc7bfd4e56794da48c80ca8bfa806ab85770511f",
             "path": "packages/dsh-update-center"
           },
@@ -102,7 +102,7 @@
         "en": "Check installed plugins, predownload packages, apply live updates and roll back."
       },
       "repository": {
-        "url": "https://github.com/MindCastlePlayground/dsh-plugins"
+        "url": "https://github.com/MindCastlePlayground/dsh-ability"
       },
       "metadata": {
         "category": "chat",
@@ -118,7 +118,7 @@
           "update-center"
         ]
       },
-      "homepage": "https://github.com/MindCastlePlayground/dsh-plugins/releases/tag/v0.2.0",
+      "homepage": "https://github.com/MindCastlePlayground/dsh-ability/releases/tag/v0.2.0",
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCI+CiAgPHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiByeD0iMTIiIGZpbGw9IiM1NTU3ZDkiLz4KICA8ZyBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjIuNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBmaWxsPSJub25lIj4KICAgIDxwYXRoIGQ9Ik0zMC42IDE1YTExLjggMTEuOCAwIDEgMCAuMSAxME0zMSA4djdoLTciLz4KICAgIDxwYXRoIGQ9Ik0yMCAxNHYxMm0tNS01IDUgNSA1LTUiLz4KICA8L2c+Cjwvc3ZnPgo="
     },
     {
@@ -131,7 +131,7 @@
         "zh": "全文搜索历史对话，按项目管理会话，让多个 Agent 交接任务。",
         "en": "Search past conversations, organize sessions by project and hand work off between agents."
       },
-      "icon": "https://raw.githubusercontent.com/MindCastlePlayground/dsh-plugins/57b38cd86522dbf8c9eec5a4dd75800c25ecd8c9/packages/dsh-session-workbench/assets/icon.png",
+      "icon": "https://raw.githubusercontent.com/MindCastlePlayground/dsh-ability/57b38cd86522dbf8c9eec5a4dd75800c25ecd8c9/packages/dsh-session-workbench/assets/icon.png",
       "author": "MindCastlePlayground",
       "homepage": "https://github.com/MindCastlePlayground/dsh-session-workbench/releases/tag/v2.3.5",
       "repository": {
@@ -161,7 +161,7 @@
           "publishTimestamp": 1798593111,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "57b38cd86522dbf8c9eec5a4dd75800c25ecd8c9",
             "path": "packages/dsh-session-workbench"
           },
@@ -174,7 +174,7 @@
           "publishTimestamp": 1798528323,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "8da34892ce454c256420c5dd80ba12a36046245a",
             "path": "packages/dsh-session-workbench"
           },
@@ -187,7 +187,7 @@
           "publishTimestamp": 1798507016,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "94be8aed54e605a36effdeba38f919f6cd7569eb",
             "path": "packages/dsh-session-workbench"
           },
@@ -236,7 +236,7 @@
           "publishTimestamp": 1798593000,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "da3eae5b9880fe18f060612e7e99e6f2a16ce1f7",
             "path": "packages/dsh-inkmotion"
           },
@@ -249,7 +249,7 @@
           "publishTimestamp": 1798524226,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "7ba32359fa9c5be6cdc7f5e48d2f27294cb3ffab",
             "path": "packages/dsh-inkmotion"
           },
@@ -262,7 +262,7 @@
           "publishTimestamp": 1798513983,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "94be8aed54e605a36effdeba38f919f6cd7569eb",
             "path": "packages/dsh-inkmotion"
           },
@@ -312,7 +312,7 @@
           "publishTimestamp": 1798524212,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "7ba32359fa9c5be6cdc7f5e48d2f27294cb3ffab",
             "path": "packages/dsh-longturn"
           },
@@ -325,7 +325,7 @@
           "publishTimestamp": 1798506714,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "94be8aed54e605a36effdeba38f919f6cd7569eb",
             "path": "packages/dsh-longturn"
           },
@@ -373,7 +373,7 @@
           "publishTimestamp": 1798524218,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "7ba32359fa9c5be6cdc7f5e48d2f27294cb3ffab",
             "path": "packages/stop-that-shit-dsh"
           },
@@ -386,7 +386,7 @@
           "publishTimestamp": 1798506707,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "94be8aed54e605a36effdeba38f919f6cd7569eb",
             "path": "packages/stop-that-shit-dsh"
           },
@@ -432,7 +432,7 @@
           "publishTimestamp": 1798429154,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "94be8aed54e605a36effdeba38f919f6cd7569eb",
             "path": "packages/dsh-sse-agent"
           },
@@ -478,7 +478,7 @@
           "publishTimestamp": 1798419915,
           "source": {
             "type": "git",
-            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "url": "https://github.com/MindCastlePlayground/dsh-ability",
             "commit": "94be8aed54e605a36effdeba38f919f6cd7569eb",
             "path": "packages/dsh-acp-bridge"
           }

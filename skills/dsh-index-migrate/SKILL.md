@@ -1,6 +1,6 @@
 ---
 name: dsh-index-migrate
-description: 帮助 DeepSeek Harness 用户诊断「发现」中只有“有新版本”却无法更新的问题。在保留配置的前提下，把本地 tgz 安装的 MindCastle 插件原地迁移到 dsh-plugins 的固定 Git 提交，支持预览、隔离演练、验收和回退。
+description: 帮助 DeepSeek Harness 用户诊断「发现」中只有“有新版本”却无法更新的问题。在保留配置的前提下，把本地 tgz 或旧仓 dsh-plugins 安装的 MindCastle 插件原地迁移到 dsh-ability 的固定 Git 提交，支持预览、隔离演练、验收和回退。
 ---
 
 # DSH 插件索引迁移
@@ -10,12 +10,14 @@ description: 帮助 DeepSeek Harness 用户诊断「发现」中只有“有新�
 ## 确定范围
 
 - 分别确认 Desktop 或 Web、实际宿主版本、匹配的 CLI、`DSH_HOME` 和 `profiles/<profile>`。不要从当前终端默认值推断另一台机器或另一个进程。Windows Desktop 使用该安装随附的 `dsh.cmd`，Web 使用其自己的 `dsh`。
-- 使用 [MindCastle 官方索引](https://raw.githubusercontent.com/MindCastlePlayground/dsh-plugins/main/index.json) 的最新快照。可用本仓已同步、无本地改动的 `index.json`，或把该公开 JSON 保存到临时目录。记录快照 SHA256，预览和验收使用同一份。保持 GitHub 仓库、目录和完整 40 位提交不变。索引提交和安装提交可能不同。
+- 使用 [MindCastle 官方索引](https://raw.githubusercontent.com/MindCastlePlayground/dsh-ability/main/index.json) 的最新快照。可用本仓已同步、无本地改动的 `index.json`，或把该公开 JSON 保存到临时目录。记录快照 SHA256，预览和验收使用同一份。保持 GitHub 仓库、目录和完整 40 位提交不变。索引提交和安装提交可能不同。
 - 在技能目录运行下列命令。需要 Python 3.10+，只读脚本无需第三方包。将尖括号替换为实际值，Web 用 `web`。加 `--package <包名>` 可只查一项。
 
 ```text
 python -B -X utf8 scripts/check.py --home "<DSH_HOME>" --profile desktop --index "<index.json>"
 ```
+
+旧仓 `MindCastlePlayground/dsh-plugins` 已改名。只有包名、版本、完整提交和子目录与新索引同一条记录匹配时，才将旧 Git 来源按同版本换源处理。演练和备份保留原 Git 依赖、锁文件和配置。
 
 脚本列出本地包、选择状态、索引版本及可用的 Git 参数。它只检查来源和版本，不判断宿主兼容性或原包可信度。退出码非零时逐项查看原因。原包缺失、清单不符或版本格式未知时，先查清原因。跳过未安装项、开发链接、其他仓库、私有插件和已经匹配的 Git 安装。不要输出配置正文、凭据或私人源地址。
 
@@ -36,7 +38,7 @@ python -B -X utf8 scripts/check.py --home "<DSH_HOME>" --profile desktop --index
 if ($LASTEXITCODE -ne 0) { throw "DSH 安装失败，请核对现场并回退" }
 ```
 
-`$cli` 是已核对的启动器绝对路径，`$spec` 只使用脚本输出的 `github:MindCastlePlayground/dsh-plugins#<commit>&path:/packages/<包名>`。即使退出码为零也必须核对完整的已保存来源。此操作会替换依赖文件并更新锁文件，保留同名插件的选择记录。不要跑 `remove`、手改依赖伪装来源、强行批准构建脚本或覆盖其他插件的设置。
+`$cli` 是已核对的启动器绝对路径，`$spec` 只使用脚本输出的 `github:MindCastlePlayground/dsh-ability#<commit>&path:/packages/<包名>`。即使退出码为零也必须核对完整的已保存来源。此操作会替换依赖文件并更新锁文件，保留同名插件的选择记录。不要跑 `remove`、手改依赖伪装来源、强行批准构建脚本或覆盖其他插件的设置。
 
 ## 改名插件单独处理
 
@@ -47,6 +49,6 @@ if ($LASTEXITCODE -ne 0) { throw "DSH 安装失败，请核对现场并回退" }
 ## 验收与回退
 
 1. 对同名换源，给原检查命令追加 `--package <包名> --verify <目标版本> <40位安装提交>`，去掉 `--latest`。核对锁文件中目标依赖的实际提交和子目录、原启用列表和无关依赖。对比配置与数据摘要，解释预期差异。换源失败或出现非预期差异时停止。
-2. 恢复宿主运行状态，核对插件加载和用户关心的设置。需要订阅时，在「插件 → 实验性插件」启用自定义插件索引，并在「发现」添加 `https://github.com/MindCastlePlayground/dsh-plugins`，默认路径 `index.json`，默认分支 `main`。已有同源订阅直接刷新。当前已是最新版时显示“已安装”正常，后续出现同仓同目录的更高兼容版本才显示“更新”。
+2. 恢复宿主运行状态，核对插件加载和用户关心的设置。需要订阅时，在「插件 → 实验性插件」启用自定义插件索引，并在「发现」添加 `https://github.com/MindCastlePlayground/dsh-ability`，默认路径 `index.json`，默认分支 `main`。已有同源订阅直接刷新。当前已是最新版时显示“已安装”正常，后续出现同仓同目录的更高兼容版本才显示“更新”。
 3. 回退时先停宿主并保留失败现场。确认没有后续用户变更，再从本次备份还原清单、锁文件、原包及受影响配置。使用同一 CLI 运行 `plugin --profile desktop install --frozen-lockfile --ignore-scripts`，Web 替换 profile。无原锁文件时只能使用预先验证过的完整快照恢复。改名项先停新再恢复旧包。对比原版本、来源、启用状态和配置，回退失败时保留备份并报告具体差异。
 4. 分开报告预览、演练、日用环境变更和实际功能验证。说明每个插件的原版本、目标版本、安装提交、跳过原因和备份位置，未实测的部分明确标注。

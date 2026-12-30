@@ -7,10 +7,10 @@ import re
 import sys
 import tarfile
 
-REPO = "MindCastlePlayground/dsh-plugins"
+REPO = "MindCastlePlayground/dsh-ability"
 URL = "https://github.com/" + REPO
 NAMES = ("dsh-session-workbench", "dsh-inkmotion", "dsh-longturn",
-         "stop-that-shit-dsh", "dsh-sse-agent", "dsh-acp-bridge")
+         "stop-that-shit-dsh", "dsh-sse-agent", "dsh-acp-bridge", "dsh-update-center")
 OLD = {"dsh-display": "dsh-inkmotion", "dsh-persistent-mode": "dsh-longturn"}
 
 
@@ -73,6 +73,13 @@ def inspect(root, deps, bundles, index, name, args):
     if pins.get(current) == spec:
         print("  已由该索引管理，无需换源")
         return True
+    old_repo = "MindCastlePlayground/dsh-plugins"
+    if current in pins:
+        suffix = pins[current].split("#", 1)[1]
+        if spec in (f"github:{old_repo}#{suffix}", f"git+https://github.com/{old_repo}.git#{suffix}"):
+            print("  旧仓同版本换源", current)
+            print("  Git", pins[current])
+            return True
     if not (spec.startswith("file:") and spec.lower().endswith(".tgz")):
         print("  非本地 tgz，保留原来源，跳过")
         return True

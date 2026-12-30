@@ -3,14 +3,18 @@
 在 DeepSeek Harness 的「发现」中搜索和安装插件。复制下面的索引地址即可订阅。
 
 ```text
-https://raw.githubusercontent.com/MindCastlePlayground/dsh-plugins/main/index.json
+https://raw.githubusercontent.com/MindCastlePlayground/dsh-ability/main/index.json
 ```
 
 1. 打开 **插件 → 实验性插件**，启用 **自定义插件索引**。
 2. 进入 **发现 → 添加索引源**，粘贴上面的地址，点击 **添加**。已有其他索引时，从左上角的索引菜单进入 **管理索引源**。
 3. 选中 **MindCastle 插件集**，搜索插件或按分类浏览。点击 **安装**，核对仓库、提交和目录后确认。
 
-索引保存在当前配置中。Web 和 Desktop 分开使用时，各添加一次。支持 Git 索引的版本也可直接填写 [本仓库地址](https://github.com/MindCastlePlayground/dsh-plugins)，默认分支的索引文件是 `index.json`。两种方式任选一种。
+索引保存在当前配置中。Web 和 Desktop 分开使用时，各添加一次。支持 Git 索引的版本也可直接填写 [本仓库地址](https://github.com/MindCastlePlayground/dsh-ability)，默认分支的索引文件是 `index.json`。两种方式任选一种。
+
+## 已订阅旧仓库的用户
+
+主仓已由 `dsh-plugins` 更名为 `dsh-ability`。请在「发现」添加上方新地址。已有插件无需卸载。更新中心 0.2.1 起识别旧仓的固定 Git 安装，更新时改用新地址。若想立即换源，或更新中心本身仍来自旧仓，可用下方迁移技能保留原版本和提交。
 
 ## 已经装过本地包，怎样从「发现」更新？
 
@@ -18,7 +22,7 @@ https://raw.githubusercontent.com/MindCastlePlayground/dsh-plugins/main/index.js
 
 可以让宿主外的 Agent 使用 [DSH 插件索引迁移技能](skills/dsh-index-migrate/SKILL.md)。将 [整个技能目录](skills/dsh-index-migrate) 放入 Agent 的技能目录，保留其中的 `scripts`。也可以直接把下面的请求交给能读取 GitHub 仓库和本机文件的 Agent。
 
-> 请使用 https://github.com/MindCastlePlayground/dsh-plugins/tree/main/skills/dsh-index-migrate 检查我的 DSH Desktop。只预览哪些插件可以保留配置、同版本切换到 Git 索引，列出需要升级或改名的插件，先不要修改。
+> 请使用 https://github.com/MindCastlePlayground/dsh-ability/tree/main/skills/dsh-index-migrate 检查我的 DSH Desktop。只预览哪些插件可以保留配置、同版本切换到 Git 索引，列出需要升级或改名的插件，先不要修改。
 
 技能默认只读。确认迁移范围后，Agent 会先备份并隔离演练，再通过 DSH CLI 原地替换同名依赖。已改名插件需要单独切换。最新版显示「已安装」是正常的。
 
@@ -28,7 +32,7 @@ https://raw.githubusercontent.com/MindCastlePlayground/dsh-plugins/main/index.js
 
 | 插件 | 用途 | 版本 |
 | --- | --- | --- |
-| [插件更新中心](packages/dsh-update-center/README.md) | 批量检查、预下载、热更新与回退插件 | [0.2.0](https://github.com/MindCastlePlayground/dsh-plugins/releases/tag/v0.2.0) |
+| [插件更新中心](packages/dsh-update-center/README.md) | 批量检查、预下载、热更新与回退插件 | [0.2.0](https://github.com/MindCastlePlayground/dsh-ability/releases/tag/v0.2.0) |
 | [会话工作台](packages/dsh-session-workbench/README.md) | 搜索历史对话、管理项目、跨会话交接任务 | [2.3.5](https://github.com/MindCastlePlayground/dsh-session-workbench/releases/tag/v2.3.5) |
 | [InkMotion](packages/dsh-inkmotion/README.md) | 切换开屏和会话动效，使用 Inkline Duo 彩色等宽字体 | [0.6.1](https://github.com/MindCastlePlayground/dsh-ink-motion/releases/tag/v0.6.1) |
 | [续航 · LongTurn](packages/dsh-longturn/README.md) | 在同一轮执行长任务，中途调整要求、复核结果或恢复监控 | [0.15.0-hub.3](https://github.com/MindCastlePlayground/dsh-long-turn/releases/tag/v0.15.0-hub.3) |
