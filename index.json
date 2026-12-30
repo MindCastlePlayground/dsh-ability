@@ -147,7 +147,7 @@
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSIjMTAxMDEyIiBzdHlsZT0iY29sb3Itc2NoZW1lOmxpZ2h0IGRhcms7ZmlsbDpsaWdodC1kYXJrKCMxMDEwMTIsI2Y2ZjZmNikiPgogIDx0aXRsZT5JbmtNb3Rpb248L3RpdGxlPgogIDxwYXRoIGQ9Ik00IDVIMTBWMTdINFpNMTIgNUgxOUwyMyAxNUwyNyA1SDM0VjE3SDEyWiIvPgogIDxwYXRoIGQ9Ik0yIDE5SDhWMzFIMlpNMTAgMTlIMTZWMzFIMTBaTTE3LjggMTlIMjQuMkwyMi4yIDI1SDE5LjhaTTI2IDE5SDMyVjMxSDI2WiIvPgo8L3N2Zz4K",
       "author": "MindCastlePlayground",
-      "homepage": "https://github.com/MindCastlePlayground/dsh-ink-motion/releases/tag/v0.6.0",
+      "homepage": "https://github.com/MindCastlePlayground/dsh-ink-motion/releases/tag/v0.6.1",
       "repository": {
         "url": "https://github.com/MindCastlePlayground/dsh-ink-motion"
       },
@@ -172,6 +172,19 @@
         ]
       },
       "versions": [
+        {
+          "version": "0.6.1",
+          "publishTimestamp": 1798593000,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MindCastlePlayground/dsh-plugins",
+            "commit": "da3eae5b9880fe18f060612e7e99e6f2a16ce1f7",
+            "path": "packages/dsh-inkmotion"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1"
+          }
+        },
         {
           "version": "0.6.0",
           "publishTimestamp": 1798524226,
