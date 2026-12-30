@@ -1,0 +1,53 @@
+{
+  "name": "dsh-update-center",
+  "version": "0.2.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MindCastlePlayground/dsh-plugins.git",
+    "directory": "packages/dsh-update-center"
+  },
+  "homepage": "https://github.com/MindCastlePlayground/dsh-plugins/releases/latest",
+  "bugs": { "url": "https://github.com/MindCastlePlayground/dsh-plugins/issues" },
+  "description": "MindCastle 插件更新中心，检查、下载和更新当前 DSH 配置中的插件。",
+  "type": "module",
+  "license": "MIT",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22",
+    "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-connection"
+      ]
+    }
+  }
+}
