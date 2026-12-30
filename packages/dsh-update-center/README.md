@@ -4,19 +4,21 @@
 
 ## 安装
 
-推荐在 DSH 的「发现」中添加 [MindCastle 插件集](https://github.com/MindCastlePlayground/dsh-plugins)，搜索「插件更新中心」并安装。以后在「发现」刷新索引即可更新中心本身。更新中心不会在批量操作中替换自己。
+推荐在 DSH 的「发现」中添加 [MindCastle 插件集](https://github.com/MindCastlePlayground/dsh-ability)，搜索「插件更新中心」并安装。以后在「发现」刷新索引即可更新中心本身。更新中心不会在批量操作中替换自己。
 
-也可以从[主仓发布页](https://github.com/MindCastlePlayground/dsh-plugins/releases/latest)下载 `dsh-update-center-0.2.0.tgz`，在插件页添加本地安装包，或在安装包目录执行对应命令。使用本地包时，后续从同一发布页下载新版。
+也可以从[主仓发布页](https://github.com/MindCastlePlayground/dsh-ability/releases/latest)下载 `dsh-update-center-0.2.1.tgz`，在插件页添加本地安装包，或在安装包目录执行对应命令。使用本地包时，后续从同一发布页下载新版。
 
 ```powershell
-dsh.cmd plugin --profile desktop add .\dsh-update-center-0.2.0.tgz
+dsh.cmd plugin --profile desktop add .\dsh-update-center-0.2.1.tgz
 ```
 
 ```sh
-dsh plugin --profile web add ./dsh-update-center-0.2.0.tgz
+dsh plugin --profile web add ./dsh-update-center-0.2.1.tgz
 ```
 
 只需安装一次更新插件。打开「设置 → 插件更新」，点「检查更新」。勾选「打开此页时检查更新」可在进入页面时自动检查，安装仍由你发起。展开单项可看发布页、下载进度和回退操作。
+
+主仓已从 `dsh-plugins` 更名为 `dsh-ability`。请在「发现」添加新地址。0.2.1 起，更新中心可以识别原仓固定提交的安装，更新时使用新地址，回退时仍使用原版本和原提交。更新中心自身使用旧地址安装时，可用[迁移技能](https://github.com/MindCastlePlayground/dsh-ability/tree/main/skills/dsh-index-migrate)原地换源。
 
 ## 预下载和热更新
 
@@ -30,7 +32,7 @@ dsh plugin --profile web add ./dsh-update-center-0.2.0.tgz
 
 ## 支持范围
 
-按[公开索引](https://github.com/MindCastlePlayground/dsh-plugins)管理当前配置里已安装的六款插件。
+按[公开索引](https://github.com/MindCastlePlayground/dsh-ability)管理当前配置里已安装的六款插件。
 
 | 插件 | 处理方式 |
 | --- | --- |

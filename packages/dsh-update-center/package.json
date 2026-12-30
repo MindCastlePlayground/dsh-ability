@@ -1,14 +1,14 @@
 {
   "name": "dsh-update-center",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MindCastlePlayground/dsh-plugins.git",
+    "url": "git+https://github.com/MindCastlePlayground/dsh-ability.git",
     "directory": "packages/dsh-update-center"
   },
-  "homepage": "https://github.com/MindCastlePlayground/dsh-plugins/releases/latest",
-  "bugs": { "url": "https://github.com/MindCastlePlayground/dsh-plugins/issues" },
+  "homepage": "https://github.com/MindCastlePlayground/dsh-ability/releases/latest",
+  "bugs": { "url": "https://github.com/MindCastlePlayground/dsh-ability/issues" },
   "description": "MindCastle 插件更新中心，检查、下载和更新当前 DSH 配置中的插件。",
   "type": "module",
   "license": "MIT",

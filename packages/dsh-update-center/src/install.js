@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile, realpath, stat, mkdir, copyFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { scan, sameInstall, pinned } from './inventory.js'
+import { scan, sameInstall, pinned, gitSpec } from './inventory.js'
 import { verifyFile, UpdateError } from './release.js'
 import { compareSemver } from './semver.js'
 
@@ -40,7 +40,11 @@ export async function reconcileClient(ctx, row) {
 async function savePrevious(row, cache) {
   const { legacy, installed, current, enabled, spec } = row
   const previous = { legacy, installed, current, enabled, spec }
-  if (legacy || row.origin === 'git') return previous
+  if (row.origin === 'git') {
+    previous.spec = gitSpec(installed, pinned(spec, installed))
+    return previous
+  }
+  if (legacy) return previous
   const info = await stat(row.original).catch(err => {
     if (err.code !== 'ENOENT') throw err
     return null

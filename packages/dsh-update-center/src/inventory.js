@@ -14,14 +14,16 @@ export const catalog = [
   ['dsh-sse-agent', 'dsh-sse-agent'],
 ].map(([name, repo, old]) => ({ name, repo: 'MindCastlePlayground/' + repo, old }))
 
-const repo = 'MindCastlePlayground/dsh-plugins'
+const repo = 'MindCastlePlayground/dsh-ability'
 const raw = 'https://raw.githubusercontent.com/' + repo
 const manifest = dir => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8').replace(/^\uFEFF/, ''))
+
+export const gitSpec = (name, commit) => 'git+https://github.com/' + repo + '.git#' + commit + '&path:/packages/' + name
 
 export function pinned(spec, name) {
   if (typeof spec !== 'string') return null
   const parts = spec.split('#')
-  if (parts.length !== 2 || !/^(?:github:|(?:git\+)?https:\/\/github\.com\/|(?:git\+)?ssh:\/\/git@github\.com\/|git@github\.com:)MindCastlePlayground\/dsh-plugins(?:\.git)?\/?$/i.test(parts[0])) return null
+  if (parts.length !== 2 || !/^(?:github:|(?:git\+)?https:\/\/github\.com\/|(?:git\+)?ssh:\/\/git@github\.com\/|git@github\.com:)MindCastlePlayground\/dsh-(?:ability|plugins)(?:\.git)?\/?$/i.test(parts[0])) return null
   const params = parts[1].split('&')
   const commit = params.find(p => /^[a-f0-9]{40}$/i.test(p))
   const path = params.find(p => p.startsWith('path:'))?.slice(5).replace(/^\/+|\/+$/g, '')
@@ -105,6 +107,6 @@ export async function fromIndex(item, index, options) {
     if (pkg.name !== item.name || pkg.version !== version || !pkg.dsh?.bundle ||
         pkg.engines?.dsh !== latest.engines?.dsh) throw new UpdateError('badIndex')
   }
-  return { version, commit: pin.commit, spec: 'git+https://github.com/' + repo + '.git#' + pin.commit + '&path:/' + pin.path,
+  return { version, commit: pin.commit, spec: gitSpec(item.name, pin.commit),
     url: 'https://github.com/' + item.repo + '/releases/tag/v' + version }
 }
