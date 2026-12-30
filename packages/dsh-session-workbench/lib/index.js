@@ -5217,6 +5217,59 @@ function createForkFamilyStore({ dir, file }) {
   };
 }
 
+// src/message-edit/targets.js
+function versionPath(tree, versionId) {
+  const edits = [];
+  const seen = /* @__PURE__ */ new Set();
+  let version = tree.versions.get(versionId);
+  while (version && !seen.has(version.id)) {
+    seen.add(version.id);
+    const point = tree.branchPoints.get(version.branchPointId);
+    if (!point) break;
+    edits.unshift({
+      branchPointId: point.id,
+      versionId: version.id,
+      index: point.versionIds.indexOf(version.id) + 1,
+      active: point.activeVersionId === version.id
+    });
+    version = tree.versions.get(point.parentVersionId);
+  }
+  return edits;
+}
+function inactiveSegments(tree, events = []) {
+  const segments = [];
+  for (const version of tree.versions.values()) {
+    const edits = versionPath(tree, version.id);
+    if (!edits.some((edit) => !edit.active)) continue;
+    for (const { start, end } of version.segments) {
+      segments.push({ start, end: end ?? Number.MAX_SAFE_INTEGER, edits });
+    }
+  }
+  if (!segments.length) return segments;
+  for (const event of events) {
+    const data = event?.data;
+    if (event?.type !== "hook/invoked" || data?.source !== EDIT_EVENT_SOURCE || data?.op !== "switch" || !Number.isSafeInteger(event.seq)) continue;
+    const edits = versionPath(tree, data.toVersionId);
+    if (edits.some((edit) => !edit.active)) segments.push({ start: event.seq, end: event.seq, edits });
+  }
+  return segments.sort((a, b) => a.start - b.start);
+}
+function eventVersions(events) {
+  if (!events.some((e) => e?.type === "hook/invoked" && e.data?.source === EDIT_EVENT_SOURCE)) return [];
+  return inactiveSegments(rebuildEditTree(events), events);
+}
+function editsAt(segments, seq) {
+  if (!Number.isSafeInteger(seq) || !segments?.length) return;
+  let lo = 0, hi = segments.length;
+  while (lo < hi) {
+    const mid = lo + hi >>> 1;
+    if (segments[mid].start <= seq) lo = mid + 1;
+    else hi = mid;
+  }
+  const range = segments[lo - 1];
+  if (range && seq <= range.end) return range.edits;
+}
+
 // src/manager/fork-family-tree.js
 var MAX_PREVIEW_LEN = 76;
 var INJECTED_SOURCE_FORMS = /* @__PURE__ */ new Set(["instructions", "notice", "notification", "relay", "catalog", "snapshot", "recall"]);
@@ -5261,7 +5314,7 @@ function classifyAutoSourceKind(msg) {
   if (INJECTED_SOURCE_FORMS.has(form) || kind) return "auto";
   return null;
 }
-function buildLatestEditView(events) {
+function buildActiveEditView(events) {
   let hasEditHook = false;
   for (let i = 0; i < events.length; i += 1) {
     const ev = events[i];
@@ -5273,41 +5326,22 @@ function buildLatestEditView(events) {
   if (!hasEditHook) return null;
   const tree = rebuildEditTree(events);
   if (!tree.branchPoints.size) return null;
-  const mainVersions = /* @__PURE__ */ new Set(["root"]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const bp of tree.branchPoints.values()) {
-      if (!mainVersions.has(bp.parentVersionId) || !bp.versionIds.length) continue;
-      const latestId = bp.versionIds[bp.versionIds.length - 1];
-      if (!mainVersions.has(latestId)) {
-        mainVersions.add(latestId);
-        changed = true;
-      }
-    }
-  }
-  const rawSuperseded = [];
-  for (const ver of tree.versions.values()) {
-    if (mainVersions.has(ver.id)) continue;
-    for (const seg of ver.segments) {
-      rawSuperseded.push({ start: seg.start, end: seg.end === null ? Infinity : seg.end });
-    }
-  }
-  const supersededRanges = mergeRanges(rawSuperseded);
+  const { activeVersionIds, hiddenRanges: supersededRanges } = computeTreeView(tree);
+  const mainVersions = new Set(activeVersionIds);
   const editHistories = [];
   for (const bp of tree.branchPoints.values()) {
     if (!mainVersions.has(bp.parentVersionId) || bp.versionIds.length < 2) continue;
     const latestId = bp.versionIds[bp.versionIds.length - 1];
-    const latestVer = tree.versions.get(latestId);
-    if (!latestVer) continue;
-    const latestStart = latestVer.segments?.[0]?.start ?? null;
+    const activeVer = tree.versions.get(bp.activeVersionId);
+    if (!activeVer) continue;
+    const activeStart = activeVer.segments?.[0]?.start ?? null;
     editHistories.push({
       branchPointId: bp.id,
       anchorCutSeq: bp.anchorCutSeq,
       latestVersionId: latestId,
       activeVersionId: bp.activeVersionId,
-      latestUserMsgSeq: latestVer.userMsgSeq,
-      latestStartSeq: latestStart,
+      activeUserMsgSeq: activeVer.userMsgSeq,
+      activeStartSeq: activeStart,
       totalVersions: bp.versionIds.length,
       versions: bp.versionIds.map((vid, idx) => {
         const v = tree.versions.get(vid);
@@ -5330,8 +5364,34 @@ function buildLatestEditView(events) {
 }
 function extractSessionTurns(events) {
   if (!Array.isArray(events) || events.length === 0) return [];
-  const editView = buildLatestEditView(events);
+  const editView = buildActiveEditView(events);
   const supersededRanges = editView?.supersededRanges ?? [];
+  const rawTurns = collectRawTurns(events, supersededRanges);
+  return groupTurns(rawTurns, editView);
+}
+function editTurnNumbers(events, tree = rebuildEditTree(events)) {
+  if (!tree.branchPoints.size) return;
+  const ranges = [];
+  for (const version of tree.versions.values()) {
+    const parent = tree.branchPoints.get(version.branchPointId)?.parentVersionId;
+    for (const segment of version.segments) ranges.push({ ...segment, id: version.id, parent });
+  }
+  ranges.sort((a, b) => a.start - b.start);
+  const counters = /* @__PURE__ */ new Map();
+  const numbers = {};
+  let index = 0;
+  for (const turn of collectRawTurns(events, [])) {
+    while (index < ranges.length && (ranges[index].end ?? Infinity) < turn.endSeq) index++;
+    const range = ranges[index]?.start <= turn.endSeq ? ranges[index] : null;
+    const id = range?.id ?? "root";
+    let number = counters.get(id) ?? counters.get(range?.parent) ?? 0;
+    if (turn.hasRealUser || !number) number++;
+    counters.set(id, number);
+    if (number !== turn.rawTurn) numbers[turn.rawTurn] = number;
+  }
+  return numbers;
+}
+function collectRawTurns(events, supersededRanges) {
   const rawTurns = [];
   let current = null;
   let pendingUserText = "";
@@ -5436,11 +5496,19 @@ function extractSessionTurns(events) {
     }
     if (ev.type === "turn/end") {
       if (current) {
+        if (ev.data?.interrupted === true || ["interrupted", "aborted", "cancelled", "canceled"].includes(ev.data?.reason?.kind)) {
+          current.interrupted = true;
+          current.interruption = { seq, ...ev.data?.reason ? { reason: ev.data.reason } : {} };
+        }
         flushCurrent(seq);
       }
       continue;
     }
     if (current) {
+      if (ev.data?.interrupted === true) {
+        current.interrupted = true;
+        current.interruption = { seq, ...ev.data?.reason ? { reason: ev.data.reason } : {} };
+      }
       current.endSeq = Math.max(current.endSeq, seq);
     }
   }
@@ -5459,12 +5527,19 @@ function extractSessionTurns(events) {
       autoKind: null
     });
   }
+  return rawTurns;
+}
+function groupTurns(rawTurns, editView) {
   const turns = [];
   for (const rt of rawTurns) {
     if (!rt.hasRealUser && turns.length > 0) {
       const prev = turns[turns.length - 1];
       const kind = rt.autoKind || "auto";
       prev.endSeq = Math.max(prev.endSeq, rt.endSeq);
+      if (rt.interrupted) {
+        prev.interrupted = true;
+        prev.interruption = rt.interruption;
+      }
       if (!prev.autoGroup) {
         prev.autoGroup = {
           count: 2,
@@ -5505,18 +5580,20 @@ function extractSessionTurns(events) {
       endSeq: rt.endSeq,
       preview: rt.preview,
       messageId: rt.messageId,
-      timestamp: rt.timestamp
+      timestamp: rt.timestamp,
+      interrupted: rt.interrupted === true,
+      ...rt.interruption ? { interruption: rt.interruption } : {}
     };
     turns.push(entry);
   }
   if (editView?.editHistories?.length && turns.length) {
     for (const eh of editView.editHistories) {
       let target = null;
-      if (Number.isSafeInteger(eh.latestUserMsgSeq)) {
-        target = turns.find((t) => eh.latestUserMsgSeq >= t.startSeq && eh.latestUserMsgSeq <= t.endSeq);
+      if (Number.isSafeInteger(eh.activeUserMsgSeq)) {
+        target = turns.find((t) => eh.activeUserMsgSeq >= t.startSeq && eh.activeUserMsgSeq <= t.endSeq);
       }
-      if (!target && Number.isSafeInteger(eh.latestStartSeq)) {
-        target = turns.find((t) => t.startSeq >= eh.latestStartSeq);
+      if (!target && Number.isSafeInteger(eh.activeStartSeq)) {
+        target = turns.find((t) => t.startSeq >= eh.activeStartSeq);
       }
       if (target) {
         target.editHistory = {
@@ -5577,7 +5654,8 @@ function buildForkFamilyTree(rawSessions, currentSessionId) {
       inheritedEventCount: canonicalCut,
       isRunning: raw.isRunning === true,
       events,
-      turns
+      turns,
+      inactive: Array.isArray(raw.inactive) ? raw.inactive : null
     });
   }
   for (const s of byId.values()) {
@@ -5606,10 +5684,25 @@ function buildForkFamilyTree(rawSessions, currentSessionId) {
     }
   }
   const childrenMap = /* @__PURE__ */ new Map();
+  const hiddenForkCounts = /* @__PURE__ */ new Map();
   const parentOf = /* @__PURE__ */ new Map();
   for (const s of byId.values()) {
     const p = s.parentSession;
     if (!p || p === s.id || !byId.has(p)) continue;
+    const parent = byId.get(p);
+    if (Number.isSafeInteger(s.inheritedEventCount) && s.inheritedEventCount > 0) {
+      parent.inactive ??= eventVersions(parent.events);
+      const inactive = editsAt(parent.inactive, s.inheritedEventCount - 1);
+      if (inactive) {
+        const versionId = inactive.at(-1)?.versionId;
+        if (versionId) {
+          const counts = hiddenForkCounts.get(p) ?? /* @__PURE__ */ new Map();
+          counts.set(versionId, (counts.get(versionId) ?? 0) + 1);
+          hiddenForkCounts.set(p, counts);
+        }
+        continue;
+      }
+    }
     let walker = p;
     let cycle = false;
     const seen = /* @__PURE__ */ new Set([s.id]);
@@ -5695,14 +5788,14 @@ function buildForkFamilyTree(rawSessions, currentSessionId) {
     }) : s.turns;
     totalTurns += ownTurns.length;
     const rawKids = (childrenMap.get(id) || []).map((kidId) => buildNode(kidId, s, depth + 1)).filter(Boolean);
-    const editForkCounts = /* @__PURE__ */ new Map();
+    const editForkCounts = hiddenForkCounts.get(id) ?? /* @__PURE__ */ new Map();
     for (const kid of rawKids) {
       if (!Number.isSafeInteger(kid.inheritedEventCount) || kid.inheritedEventCount <= 0) continue;
       const atSeq = kid.inheritedEventCount - 1;
       for (const t of ownTurns) {
         if (!t.editHistory?.versions?.length) continue;
         for (const v of t.editHistory.versions) {
-          if (v.isLatest) continue;
+          if (!v.isActive) continue;
           const hit = Array.isArray(v.segments) && v.segments.some((sg) => atSeq >= sg.start && atSeq <= (sg.end ?? Infinity));
           if (hit) {
             kid.forkEditVersionId = v.id;
@@ -5754,6 +5847,8 @@ function buildForkFamilyTree(rawSessions, currentSessionId) {
         preview: t.preview || `\u7B2C ${t.turn} \u8F6E`,
         messageId: t.messageId ?? null,
         timestamp: t.timestamp,
+        interrupted: t.interrupted === true,
+        ...t.interruption ? { interruption: { ...t.interruption } } : {},
         ...t.autoGroup ? { autoGroup: { ...t.autoGroup, kinds: { ...t.autoGroup.kinds } } } : {},
         ...t.goalGroup ? { goalGroup: { ...t.goalGroup } } : {},
         ...t.editHistory ? {
@@ -6479,6 +6574,167 @@ function hasSideUsage(events, inheritedEventCount) {
   return false;
 }
 
+// src/sidechat/fork.js
+import { randomUUID as randomUUID4 } from "node:crypto";
+var ORIGIN_EVENT = "plugin:dsh-session-workbench/side-origin";
+async function appendOriginRecord(session, type, data) {
+  const { appendPluginRecord } = await import("@deepseek-ai/dsh-session-store");
+  appendPluginRecord(session, type, data);
+}
+function safeCut(value, label) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new TypeError(`${label} must be a non-negative safe integer`);
+  return value;
+}
+function observedEvents(source) {
+  return source.data.readEvents(0, source.persistedEventCount ?? source.cursor + 1);
+}
+function latestStartedCut(events) {
+  let started = false;
+  for (const event of events) if (event.type === "turn/start") started = true;
+  if (!started || events.length === 0) return { kind: "latest-started" };
+  return { kind: "exact", seq: events.at(-1).seq };
+}
+function titleFor(ctx, parentSession) {
+  const archived2 = new Set(ctx.workspaceRegistry?.archivedSessionIds ?? []);
+  const live = ctx.sessions?.list?.() ?? [];
+  const count = live.filter((item) => item.header.origin === "side" && item.header.parentSession === parentSession && item.header.id && !archived2.has(item.header.id)).length;
+  return count > 1 ? "\u4FA7\u804A\u5206\u652F " + count : "\u4FA7\u804A\u5206\u652F";
+}
+function originalCut(source, events) {
+  const previous2 = events.findLast((event) => event.type === ORIGIN_EVENT)?.data;
+  const cut = previous2?.sideOriginCut ?? source.inheritedEventCount ?? source.data.inheritedEventCount;
+  safeCut(cut, "sideOriginCut");
+  if (cut === 0) throw new RangeError("sideOriginCut must be positive");
+  return cut;
+}
+function clearInheritedState(ctx, agent, initialTitle) {
+  const events = agent.session.snapshotEvents?.() ?? [];
+  const inherited = agent.session.inheritedEventCount;
+  if (!Number.isSafeInteger(inherited) || inherited < 0) return;
+  const hasPendingTodos = events.slice(0, inherited).findLast((event) => event.type === "todo/write")?.data?.todos?.some((todo) => todo.status !== "completed") === true;
+  const projection2 = ctx.get ? ctx.get("sessionProjections") : ctx.sessionProjections;
+  const projections = projection2?.getProjections?.(agent.session, ["todos", "plan", "goal"])?.values ?? {};
+  const titles = ctx.get?.("sessionTitle");
+  try {
+    if (typeof titles?.rename === "function") titles.rename(agent.session, initialTitle);
+    else agent.session.append("session/title", { title: initialTitle, messageSeqs: [], source: { kind: "user" } });
+  } catch (error) {
+    ctx.logger?.warn?.("\u4FA7\u804A\u5206\u652F\u6807\u9898\u8BBE\u7F6E\u5931\u8D25", error);
+  }
+  if ((projections.todos?.length ?? 0) > 0 || hasPendingTodos) agent.session.append("todo/write", { todos: [] });
+  if (projections.plan?.active === true || projections.plan?.pending === true) agent.session.append("plan/mode", { active: false });
+  if (projections.goal?.goal) {
+    const goal = projections.goal;
+    agent.session.append("goal/change", {
+      kind: "goal/change",
+      version: 1,
+      operation: "clear",
+      cleared: { id: goal.goal.id, revision: goal.goal.revision + 1 },
+      clearedAt: Math.max(Date.now(), goal.updatedAt ?? 0)
+    });
+  }
+}
+async function forkSidechat(ctx, sessionId, atSeq, writeRecord = appendOriginRecord) {
+  let parentSession;
+  let sideOriginCut2;
+  const plan = async (source, snapshot) => {
+    if (source.header?.origin !== "side" || typeof source.header.parentSession !== "string") {
+      throw new Error("\u8BF7\u9009\u62E9\u5DF2\u6709\u4FA7\u804A");
+    }
+    parentSession = source.header.parentSession;
+    const events = snapshot ?? await observedEvents(source);
+    sideOriginCut2 = originalCut(source, events);
+    let cut;
+    if (atSeq === void 0) cut = latestStartedCut(events);
+    else {
+      const seq = safeCut(atSeq, "atSeq");
+      if (seq < sideOriginCut2) throw new RangeError("\u8BF7\u4ECE\u4FA7\u804A\u81EA\u8EAB\u7684\u8F6E\u6B21\u521B\u5EFA\u5206\u652F");
+      if (events[seq]?.seq !== seq) throw new RangeError("atSeq \u8D85\u51FA\u5DF2\u4FDD\u5B58\u7684\u4FA7\u804A\u4E8B\u4EF6\u8303\u56F4");
+      cut = { kind: "exact", seq };
+    }
+    return {
+      cut,
+      meta: { origin: "side", parentSession },
+      beforePresetMount: (_agentCtx, agent) => {
+        agent.inbox?.clear?.();
+      },
+      afterPresetMount: (agentCtx, agent) => {
+        clearInheritedState(agentCtx, agent, titleFor(ctx, parentSession));
+        return writeRecord(agent.session, ORIGIN_EVENT, {
+          version: 1,
+          sideOriginCut: sideOriginCut2,
+          sourceSideSession: sessionId,
+          parentSession
+        });
+      }
+    };
+  };
+  const result = ctx.sessionController?.forkSession ? await ctx.sessionController.forkSession(sessionId, plan) : await createFromSeed(ctx, sessionId, plan);
+  return { id: result.sessionId, parentSession };
+}
+async function createFromSeed(ctx, sessionId, plan) {
+  if (!ctx.agents?.create || !ctx.sessionQuery?.observeSession || !ctx.agentDefaultModel) {
+    throw new Error("\u6B64\u7248\u672C\u7684\u5BBF\u4E3B\u7F3A\u5C11\u521B\u5EFA\u4FA7\u804A\u5206\u652F\u7684\u63A5\u53E3");
+  }
+  const [{ buildForkSeed }, { installModelSelection }] = await Promise.all([
+    import("@deepseek-ai/dsh-session"),
+    import("@deepseek-ai/dsh-agent")
+  ]);
+  const source = await ctx.sessionQuery.observeSession(sessionId);
+  try {
+    const events = await observedEvents(source);
+    const selected = await plan(source, events);
+    const cut = selected.cut.seq;
+    if (!Number.isSafeInteger(cut) || !events.some((e) => e.seq <= cut && e.type === "turn/start")) {
+      throw new Error("\u6CA1\u6709\u53EF\u5206\u53C9\u7684\u8F6E\u6B21");
+    }
+    const seed = buildForkSeed(events, cut);
+    const preset = await ctx.agentPresets?.resolve(source.projections?.values.agentPreset ?? void 0);
+    const child = "session-" + randomUUID4();
+    const workspaces = ctx.workspaceRegistry.list();
+    const workspace = workspaces.find((w) => w.sessionIds.includes(sessionId)) ?? workspaces.find((w) => w.sessionIds.includes(selected.meta.parentSession));
+    const defaults = ctx.agentDefaultModel;
+    await ctx.agents.create({
+      sessionId: child,
+      seed,
+      inheritedEventCount: cut + 1,
+      parentSource: { sessionId, endSeq: cut + 1 },
+      meta: {
+        ...selected.meta,
+        isSeeded: true,
+        ...source.header.cwd && { cwd: source.header.cwd },
+        ...preset && { agentPreset: preset.id }
+      },
+      agentOptions: {
+        get provider() {
+          return defaults.currentSelection().provider;
+        },
+        get model() {
+          return defaults.currentSelection().model;
+        },
+        get reasoningEffort() {
+          return defaults.currentSelection().reasoningEffort;
+        }
+      },
+      setup: async (scope, agent) => {
+        selected.beforePresetMount(scope, agent);
+        installModelSelection(scope);
+        if (preset) await ctx.agentPresets.mount(scope, preset.id);
+        await selected.afterPresetMount(scope, agent);
+      }
+    });
+    await workspace?.attachSession(child);
+    return { sessionId: child };
+  } finally {
+    source[Symbol.dispose]?.();
+  }
+}
+function sideOriginCut(events, inheritedEventCount) {
+  const value = Array.isArray(events) ? events.findLast((event) => event?.type === ORIGIN_EVENT && event.ignorable === true)?.data?.sideOriginCut : void 0;
+  return Number.isSafeInteger(value) && value > 0 ? value : inheritedEventCount;
+}
+var SIDE_ORIGIN_EVENT = ORIGIN_EVENT;
+
 // src/sidechat/reader.js
 async function readSideAnchors(sides, read) {
   const size = 64;
@@ -6526,16 +6782,24 @@ async function readSideAnchors(sides, read) {
   return result;
 }
 function inspectOwn(events, cut, offset = cut) {
+  const originCut = sideOriginCut(events, cut);
+  const originEvent = events.findLast((event) => event?.type === SIDE_ORIGIN_EVENT && event.ignorable === true)?.data;
   const first = events[offset];
   if (first?.type !== "session/end-seed" || first.data?.inherited !== true) return null;
-  if (!hasSideUsage(events, offset)) return { cut, used: false };
+  const info = originEvent ? {
+    cut: originCut,
+    sideOriginCut: originCut,
+    inheritedCut: cut,
+    ...typeof originEvent.sourceSideSession === "string" ? { sourceSideSession: originEvent.sourceSideSession } : {}
+  } : { cut };
+  if (!hasSideUsage(events, offset)) return { ...info, used: false };
   const end = Math.min(offset + 64, events.length);
   for (let i = offset + 1; i < end; i++) {
     const event = events[i];
     const id = event?.type === "user/message" ? event.data?.id : event?.type === "assistant/message" ? event.data?.message?.id : null;
-    if (id) return { cut, used: true, messageId: id };
+    if (id) return { ...info, used: true, messageId: id };
   }
-  return { cut, used: true };
+  return { ...info, used: true };
 }
 function fromLog(events, cut) {
   if (!Array.isArray(events) || !Number.isSafeInteger(cut) || cut <= 0 || cut >= events.length) return null;
@@ -6543,13 +6807,15 @@ function fromLog(events, cut) {
 }
 async function readOwn(cut, read) {
   if (!Number.isSafeInteger(cut) || cut <= 0) return null;
+  let info = { cut };
   for (let offset = cut; ; offset += 64) {
     const events = await read(offset, 64);
     if (offset === cut) {
       const result = inspectOwn(events, cut, 0);
       if (!result || result.used) return result;
-    } else if (events.some(isSideUsageEvent)) return { cut, used: true };
-    if (events.length < 64) return { cut, used: false };
+      info = result;
+    } else if (events.some(isSideUsageEvent)) return { ...info, used: true };
+    if (events.length < 64) return { ...info, used: false };
   }
 }
 var LARGE_SIDE_BYTES = 1024 * 1024;
@@ -6662,12 +6928,16 @@ function createSideReader(ctx, metadata) {
 }
 
 // src/sidechat/history.js
-function sideMessages(events, inherited, before = Infinity) {
+function sideMessages(events, inherited, before = Infinity, sideOriginCut2 = inherited) {
   if (!Number.isSafeInteger(inherited) || inherited < 0) throw new Error("\u65E0\u6CD5\u786E\u8BA4\u4FA7\u804A\u7684\u7EE7\u627F\u8303\u56F4");
+  if (sideOriginCut2 === inherited) sideOriginCut2 = sideOriginCut(events, inherited);
+  if (!Number.isSafeInteger(sideOriginCut2) || sideOriginCut2 < 0 || sideOriginCut2 > inherited) {
+    throw new Error("\u65E0\u6CD5\u786E\u8BA4\u4FA7\u804A\u7684\u539F\u59CB\u4E3B\u4F1A\u8BDD\u622A\u70B9");
+  }
   const { hiddenRanges: hiddenRanges2 } = computeTreeView(rebuildEditTree(events));
   const items = [];
   let size = 0;
-  for (let i = events.length - 1; i >= inherited; i--) {
+  for (let i = events.length - 1; i >= sideOriginCut2; i--) {
     const event = events[i];
     if (event.seq >= before || isSeqHidden(event.seq, hiddenRanges2)) continue;
     const answer = event.type === "assistant/message";
@@ -6686,6 +6956,23 @@ function sideMessages(events, inherited, before = Infinity) {
 }
 
 // src/sidechat/locations.js
+function sideSourceVersion(events, cut) {
+  if (!Array.isArray(events) || !Number.isSafeInteger(cut) || cut <= 0 || cut > events.length || events[cut - 1]?.seq !== cut - 1) return null;
+  const tree = rebuildEditTree(events);
+  if (!tree.branchPoints.size) return { hidden: false, edits: [] };
+  const seq = cut - 1;
+  const eventPath = editsAt(inactiveSegments(tree, events), seq);
+  let targetVersionId = eventPath?.at(-1)?.versionId ?? findOwnerVersionForSeq(tree, seq);
+  if (targetVersionId === "root") {
+    const switchEvent = events.find((event) => event?.seq === seq && event.type === "hook/invoked" && event.data?.source === "dswb.msg-edit" && event.data?.op === "switch");
+    targetVersionId = switchEvent?.data?.toVersionId ?? targetVersionId;
+  }
+  const path2 = versionPath(tree, targetVersionId);
+  return {
+    hidden: path2.some((edit) => !edit.active),
+    edits: path2.map(({ branchPointId, versionId, index }) => ({ branchPointId, versionId, index }))
+  };
+}
 function turnSummary(turn, index = null) {
   return {
     turn: index === null ? turn.turn : index + 1,
@@ -6707,8 +6994,14 @@ function resolveSideSourceTurn(events, cut, turns = extractSessionTurns(events))
     }
   }
   if (start === null) return null;
-  const owner = turns.findLast((t) => t.startSeq <= start && t.endSeq >= start);
-  if (!owner) return null;
+  let owner = turns.findLast((t) => t.startSeq <= start && t.endSeq >= start);
+  if (!owner) {
+    const version = sideSourceVersion(events, cut);
+    if (!version || version.hidden) return null;
+    owner = turns.findLast((t) => t.startSeq < cut);
+    if (!owner) return null;
+    return turnSummary(owner);
+  }
   const rawTurn = events[start].data?.turn;
   if (!Number.isSafeInteger(rawTurn)) return null;
   let end = start;
@@ -6811,10 +7104,10 @@ function sessionTitle(events) {
 }
 
 // src/projects/sessions.js
-import { randomUUID as randomUUID5 } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 
 // src/projects/workspaces.js
-import { createHash as createHash2, randomUUID as randomUUID4 } from "node:crypto";
+import { createHash as createHash2, randomUUID as randomUUID5 } from "node:crypto";
 import { mkdir as mkdir12, realpath as realpath2, stat as stat7 } from "node:fs/promises";
 import { homedir as homedir9 } from "node:os";
 import { dirname as dirname7, isAbsolute, join as join15, parse, resolve } from "node:path";
@@ -6857,7 +7150,7 @@ async function prepareWorkspace(ctx, name2, path2) {
     if (path2 !== void 0) {
       throw failure("PROJECT_PATH_IN_USE", `That directory belongs to project "${existing.id}". Use workbench_project with action=rename to change its name.`);
     }
-    targetPath += `-${randomUUID4().slice(0, 8)}`;
+    targetPath += `-${randomUUID5().slice(0, 8)}`;
     canonicalPath = await canonicalDestination(targetPath);
     existing = byDirectory(ctx.workspaceRegistry, canonicalPath);
   }
@@ -6963,7 +7256,7 @@ async function findSession(ctx, id, directory, signal) {
 function relay(sender, text, projectId) {
   const project = projectId ? ` (project_id: ${projectId})` : "";
   return Object.freeze({
-    id: randomUUID5(),
+    id: randomUUID6(),
     role: "user",
     source: Object.freeze({ kind: "agent-message", form: "relay", senderSessionId: sender }),
     content: Object.freeze([
@@ -7361,7 +7654,7 @@ function applyCoordination(ctx) {
 }
 
 // src/manager/index.js
-var BUILD_STAMP = true ? "2.3.5+e6622ddb" : "dev";
+var BUILD_STAMP = true ? "2.4.1+7cc30db2" : "dev";
 var inject = ["webServer", "workspaceRegistry", "sessionPersistence", "sessionQuery", "storageDomain"];
 var MAX_TITLE = 80;
 var STATE_DIR = process.env.DSH_SESSIONS_MANAGER_STAR_DIR || join16(homedir10(), ".dsh", "sessions-manager");
@@ -7461,6 +7754,26 @@ function apply(ctx) {
   const sq = ctx.sessionQuery;
   const sideMetadata = createSideMetadata(ctx);
   const readSide = createSideReader(ctx, sideMetadata);
+  const sourceEdits = /* @__PURE__ */ new Map();
+  async function editRangesFor(id, entry) {
+    const live = ctx.get("sessions")?.get?.(id);
+    const stamp = live?.snapshotEvents ? "live:" + (live.seq ?? live.snapshotEvents().length) : entry?.revision ?? entry?.sizeBytes;
+    if (stamp != null && sourceEdits.get(id)?.stamp === stamp) return sourceEdits.get(id).pending;
+    const pending2 = (async () => {
+      const events = live?.snapshotEvents?.() ?? (await sq.readSession(id))?.events;
+      return events ? eventVersions(events) : [];
+    })();
+    if (stamp != null) {
+      sourceEdits.set(id, { stamp, pending: pending2 });
+      if (sourceEdits.size > 512) sourceEdits.delete(sourceEdits.keys().next().value);
+    }
+    try {
+      return await pending2;
+    } catch (err) {
+      sourceEdits.delete(id);
+      throw err;
+    }
+  }
   const dom = () => ctx.storageDomain.get("workspace");
   const authorityTitleCache = /* @__PURE__ */ new Map();
   const metaCache = createSessionMetaCache();
@@ -9178,10 +9491,18 @@ function apply(ctx) {
       if (session.header?.origin === "side" && !sides.has(session.id)) sides.set(session.id, session);
     }
     const sideEntries = [...sides.values()];
+    const sources = new Map(entries.map((entry) => [entry.id, entry]));
     for (let start = 0; start < sideEntries.length; start += 8) {
       await Promise.all(sideEntries.slice(start, start + 8).map(async (entry) => {
         const state2 = await readSide(entry.id, entry);
-        lineage[entry.id] = { ...classifyLineage(entry.header), empty: state2 ? !state2.used : null };
+        const parent = entry.header.parentSession;
+        const info = { ...classifyLineage(entry.header), empty: state2 ? !state2.used : null };
+        if (parent && state2?.cut) {
+          info.sourceCut = state2.cut;
+          const ranges = await editRangesFor(parent, sources.get(parent)).catch(() => null);
+          if (ranges) info.inactive = Boolean(editsAt(ranges, state2.cut - 1));
+        }
+        lineage[entry.id] = info;
       }));
     }
     let emptyStore = null;
@@ -9774,9 +10095,11 @@ function apply(ctx) {
     };
     const sides = [];
     const sideMessageIds = /* @__PURE__ */ new Set();
+    const ranges = sideRows.size && live?.get?.(sid)?.snapshotEvents ? await editRangesFor(sid) : await sourceEdits.get(sid)?.pending;
     for (const [id, entry] of sideRows) {
       const state2 = await readSide(id, entry);
       if (!state2?.used) continue;
+      if (editsAt(ranges, state2.cut - 1)) continue;
       const child = { ...describe3(id, entry.header), origin: "side", parentSession: sid };
       sides.push({ cut: state2.cut, child });
       if (state2.messageId) sideMessageIds.add(state2.messageId);
@@ -9902,7 +10225,8 @@ function apply(ctx) {
     }
     const result = mergeBranchPoints(explicit, groupBranchPoints(sourceEvents, matched));
     if (!sideRows.size) return result;
-    const grouped = groupSidePoints(sourceEvents, sides);
+    const mask = eventVersions(sourceEvents);
+    const grouped = groupSidePoints(sourceEvents, sides.filter((s) => !editsAt(mask, s.cut - 1)));
     return { ...result, sidePoints: grouped.points, sideUnanchored: grouped.unanchored };
   }
   const forkFamilyTreeInflight = /* @__PURE__ */ new Map();
@@ -10111,7 +10435,7 @@ function apply(ctx) {
     }).sort().join("\n");
     const compositeFp = memberIds.slice().sort().map(memberFpOf).join("\n") + "\nSIDE\n" + sideFp;
     const cachedTree = lruGet(forkFamilyTreeCache, sortedMemberKey);
-    if (cachedTree && cachedTree.compositeFp === compositeFp) {
+    if (cachedTree?.treeIds.has(sid) && cachedTree.compositeFp === compositeFp) {
       return patchTreeCurrentSession(cachedTree.tree, sid);
     }
     const needsRawEvents = memberIds.some((id) => {
@@ -10171,6 +10495,7 @@ function apply(ctx) {
       const summaryEntry = {
         fp,
         turns,
+        inactive: eventVersions(events),
         ownTitle,
         inheritedEventCount: canonicalCut
       };
@@ -10195,6 +10520,7 @@ function apply(ctx) {
           inheritedEventCount: summary.inheritedEventCount,
           isRunning: liveRunningSet.has(id),
           turns: summary.turns,
+          inactive: summary.inactive,
           events: needsRawEvents ? summary.events : void 0
         };
       }));
@@ -10209,24 +10535,25 @@ function apply(ctx) {
     };
     collectTreeIds(tree.root);
     const sourceTurns = new Map(familySessions.map((s) => [s.id, s.turns]));
+    const masks = new Map(familySessions.map((s) => [s.id, s.inactive]));
     const sideChats = [];
     for (const [id, row] of sideMembers) {
       const parentSession = row.header.parentSession;
       if (!treeIds.has(parentSession)) continue;
       const state2 = await readSide(id, row.entry ?? { header: row.header });
-      if (!state2?.used) continue;
+      if (!state2?.used || editsAt(masks.get(parentSession), state2.cut - 1)) continue;
       const [sideLog, sourceLog] = await Promise.all([
         readFull(id).catch(() => null),
         readFull(parentSession).catch(() => null)
       ]);
-      const turns = sideOwnTurns(sideLog?.events, state2.cut);
+      const turns = sideOwnTurns(sideLog?.events, state2.inheritedCut ?? state2.cut);
       const sourceTurn = resolveSideSourceTurn(sourceLog?.events, state2.cut, sourceTurns.get(parentSession));
       if (!turns.length || !sourceTurn) continue;
       const title = sideLog.events.findLast((e) => e?.type === "session/title" && e.seq >= state2.cut)?.data?.title ?? projectionTitleOf(live, id) ?? authorityTitleCache.get(id) ?? persistedTitles?.[id]?.title ?? row.header.title ?? "";
       sideChats.push({ id, title, origin: "side", parentSession, sourceTurn, turns });
     }
     tree.sideChats = sideChats;
-    lruSet(forkFamilyTreeCache, sortedMemberKey, { compositeFp, tree }, FORK_TREE_CACHE_MAX);
+    lruSet(forkFamilyTreeCache, sortedMemberKey, { compositeFp, tree, treeIds }, FORK_TREE_CACHE_MAX);
     return tree;
   }
   const routeHandlers = /* @__PURE__ */ new Map();
@@ -11103,6 +11430,19 @@ function apply(ctx) {
           const sid = requireSessionId(body?.sessionId);
           const sessions = ctx.get("sessions");
           const live = sessions?.get(sid);
+          if (body.action === "fork") {
+            const sessionController = ctx.get("sessionController");
+            const result = await forkSidechat({
+              sessionController,
+              sessions,
+              workspaceRegistry: ctx.get("workspaceRegistry"),
+              sessionQuery: sq,
+              agents: ctx.get("agents"),
+              agentPresets: ctx.get("agentPresets"),
+              agentDefaultModel: ctx.get("agentDefaultModel")
+            }, sid, body.atSeq);
+            return json(res, result);
+          }
           if (body.action === "location") {
             const none = { parentSession: null, sourceTurn: null };
             const trash = await readTrashStore();
@@ -11120,6 +11460,7 @@ function apply(ctx) {
             if (!state2) return json(res, none);
             const parentLive = sessions?.get(parentSession);
             const source = parentLive?.snapshotEvents ? { events: parentLive.snapshotEvents() } : await (ctx.get("sessionQuery")?.readSession?.(parentSession) ?? persistence.readSession(parentSession)).catch(() => null);
+            if (source?.events && editsAt(eventVersions(source.events), state2.cut - 1)) return json(res, none);
             const sourceTurn = resolveSideSourceTurn(source?.events, state2.cut);
             return json(res, sourceTurn ? { parentSession, sourceTurn } : none);
           }
@@ -12435,11 +12776,21 @@ function createDiskIndex({ filename, catalog, read, readStage, readLive, reportE
         }
         found = matches.map((row) => row.id);
       }
+      const versions = /* @__PURE__ */ new Map();
+      const parent = db.prepare("SELECT json_extract(payload, '$.inactive') AS ranges FROM sessions WHERE id=? AND deleted=0");
       for (let offset = 0; offset < found.length; offset += SCAN_BATCH_SIZE) {
         for (const id of found.slice(offset, offset + SCAN_BATCH_SIZE)) {
           const row = direct.get(id);
           if (row && (includeDeleted || !row.deleted)) {
-            yield { ...JSON.parse(row.payload), deleted: Boolean(row.deleted) };
+            const entry = JSON.parse(row.payload);
+            if (entry.origin === "side" && entry.parentSession && entry.sourceCut) {
+              if (!versions.has(entry.parentSession)) {
+                const raw = parent.get(entry.parentSession)?.ranges;
+                versions.set(entry.parentSession, raw ? JSON.parse(raw) : []);
+              }
+              entry.sourceInactive = versions.get(entry.parentSession);
+            }
+            yield { ...entry, deleted: Boolean(row.deleted) };
           }
         }
       }
@@ -13141,9 +13492,10 @@ async function sidebarSearch(query, index, raw, archivedSessionIds = []) {
   const items = [];
   for await (const entry of snapshot.scan([term], false)) {
     if (!entry || !visible2.has(entry.id) || entry.deleted) continue;
+    if (editsAt(entry.sourceInactive, entry.sourceCut - 1)) continue;
     if (entry.origin === "side" && (entry.sideUsed !== true || !visible2.has(entry.parentSession))) continue;
     for (const question of entry.questions) {
-      const match = [...question.parts, ...question.paragraphs].find((row) => row.surface === "current" && (!row.kind || row.kind === "text") && row.text.toLowerCase().includes(term));
+      const match = [...question.parts, ...question.paragraphs].find((row) => !editsAt(entry.inactive, row.seq) && row.surface === "current" && (!row.kind || row.kind === "text") && row.text.toLowerCase().includes(term));
       if (!match) continue;
       if (items.length === DEFAULT_RESULT_SESSIONS) return { items, hasMore: true };
       const isInput = question.parts.includes(match);
@@ -13202,6 +13554,7 @@ async function executeSearch(index, recent, filters, responseCache, readMetadata
   const order = payload.order === "relevance" ? "relevance" : "time";
   if (surface !== "all") Object.assign(spec, { session: false, tag: false, note: false });
   const active = normalizeFilters(payload.filters);
+  if (payload.includeInactive === true) active.includeInactive = true;
   if (query.trim() === "") {
     const value2 = emptyResult(query, scope, started);
     value2.recent = await recent.read();
@@ -13621,15 +13974,19 @@ function createIndex(ctx, directory, deletedSessionIds) {
     return Number.isSafeInteger(boundary) && boundary >= 0 && boundary <= log.events.length ? log.events.slice(boundary) : [];
   }
   function markSideUsage(entry, header, log) {
-    if (header.origin !== "side") return entry;
+    if (header.origin !== "side") {
+      const ranges = eventVersions(log.events);
+      if (ranges.length) entry.inactive = ranges;
+      return entry;
+    }
     const boundary = log.inheritedEventCount;
+    if (Number.isSafeInteger(boundary)) entry.sourceCut = sideOriginCut(log.events, boundary);
     entry.sideUsed = Number.isSafeInteger(boundary) && boundary >= 0 && boundary <= log.events.length && hasSideUsage(log.events, boundary);
     return entry;
   }
   return createDiskIndex({
-    contentVersion: 4,
-    // Only side sessions need their own displayed turn numbers in v4.
-    canReuseContent: ({ fromVersion, toVersion, record, entry }) => toVersion === 4 && [1, 2, 3].includes(fromVersion) && entry.id === record.header.id && Array.isArray(entry.questions) && record.header.origin !== "side" && entry.origin !== "side",
+    // Previous payloads lack ownership for inactive edit segments.
+    contentVersion: 5,
     filename: path.join(directory, "sessions-v1.sqlite"),
     async catalog() {
       const persistence = ctx.get("sessionPersistence");
@@ -13827,7 +14184,10 @@ function parseSessionCoreAndExtras(id, header, events, surfaces = /* @__PURE__ *
     }
   }
   const kept = questions.filter((question) => question.parts.length > 0 || question.paragraphs.length > 0);
-  if (header.origin === "side" && hasTurnBoundary) {
+  if (hasTurnBoundary && header.origin !== "side" && events.some((event) => event?.type === "hook/invoked" && event.data?.source === "dswb.msg-edit")) {
+    const numbers = editTurnNumbers(events);
+    for (const q of kept) if (numbers?.[q.turn]) q.logicalTurn = numbers[q.turn];
+  } else if (hasTurnBoundary && header.origin === "side") {
     const turns = extractSessionTurns(events);
     let index = 0;
     for (const q of kept) {
@@ -14379,7 +14739,6 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
   const turnLimit = filters.turns > 0 ? filters.turns : 0;
   const workspace = normalizeWorkspacePath(filters.workspacePath);
   const scores = /* @__PURE__ */ new Map();
-  const accepts = (row) => surface === "all" || row.surface === surface;
   const contentPage = [];
   const titlePage = [];
   const contentIds = [];
@@ -14399,6 +14758,9 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
         continue;
       }
       if (entry.origin === "side" && entry.sideUsed !== true) continue;
+      const sourceEdits = editsAt(entry.sourceInactive, entry.sourceCut - 1);
+      if (sourceEdits && !filters.includeInactive) continue;
+      const accepts = (row) => (surface === "all" || row.surface === surface) && (filters.includeInactive || !editsAt(entry.inactive, row.seq));
       const project = membership?.(entry);
       if (filters.workspaceId && project?.id !== filters.workspaceId) continue;
       const directory = project?.path ?? entry.cwd;
@@ -14407,9 +14769,10 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
       if (originalParsed.side !== null && entry.origin === "side" !== originalParsed.side) continue;
       indexed++;
       if (entry.limited) limited++;
-      const lastTurn = entry.questions.length === 0 ? -1 : entry.questions[entry.questions.length - 1].turn;
+      const searchable = entry.inactive && !filters.includeInactive ? entry.questions.filter((q) => q.parts.some(accepts) || q.paragraphs.some(accepts)) : entry.questions;
+      const lastTurn = searchable.at(-1)?.turn ?? -1;
       const minTurn = turnLimit > 0 && lastTurn >= 0 ? lastTurn - turnLimit + 1 : Number.NEGATIVE_INFINITY;
-      const eligibleQuestions = entry.questions.filter((q) => q.turn >= minTurn && inWindow(q.time, sinceMs, untilMs));
+      const eligibleQuestions = searchable.filter((q) => q.turn >= minTurn && inWindow(q.time, sinceMs, untilMs));
       const values = { ...metadata.get(entry.id) };
       const inputFiles = [];
       if (spec.session) values.title = entry.title;
@@ -14447,7 +14810,7 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
       const splitWords = showRowSources && (clauses.length > 1 || words.length > 1 && clauses[0].positives.some((term) => term.field !== null));
       const questions = [];
       let omittedHits = 0;
-      for (const question of hasTurnScope && !filterOnlyQuery ? entry.questions : []) {
+      for (const question of hasTurnScope && !filterOnlyQuery ? searchable : []) {
         if (question.turn < minTurn) continue;
         if (!inWindow(question.time, sinceMs, untilMs)) continue;
         const questionNumber = question.turn;
@@ -14490,6 +14853,7 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
           if (showRowSources && (omittedTurn || paragraphs.length >= MAX_RESULT_PARAGRAPHS)) omittedHits += hits || 1;
           paragraphs.push({
             seq: paragraph.seq,
+            ...entry.inactive && { edits: editsAt(entry.inactive, paragraph.seq) },
             index: isText ? paragraphIndex : 0,
             surface: paragraph.surface,
             turn: questionNumber,
@@ -14512,6 +14876,7 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
         const questionWords = !showRowSources ? words : !partTextHit ? [] : splitWords ? fieldMatchWords("question", anchorText, clauses, unqualifiedFields) : words;
         questions.push({
           seq: questionSeq,
+          ...entry.inactive && { edits: editsAt(entry.inactive, questionSeq) },
           surface: anchorPart?.surface,
           number: questionNumber,
           ...question.logicalTurn != null && { logicalTurn: question.logicalTurn },
@@ -14561,9 +14926,10 @@ async function searchCorpus(corpus, query, scope, spec, originalParsed, started,
           ...noteMatched ? { noteMatch: snippetOf(meta.note, words, SNIPPET_CHARS) } : {},
           ...tagMatches?.length ? { tagMatches } : {}
         },
-        questionTotal: entry.questions.length,
+        ...sourceEdits && { sourceEdits },
+        questionTotal: searchable.length,
         ...omittedHits ? { omittedHits } : {},
-        paragraphTotal: entry.questions.reduce((sum, question) => sum + question.paragraphs.length, 0),
+        paragraphTotal: searchable.reduce((sum, question) => sum + question.paragraphs.filter(accepts).length, 0),
         questions: questions.slice(0, MAX_RESULT_QUESTIONS)
       });
     }
@@ -14599,11 +14965,11 @@ async function requestApproval(ctx, agent, request) {
 }
 
 // src/projects/index.js
-import { randomUUID as randomUUID7 } from "node:crypto";
+import { randomUUID as randomUUID8 } from "node:crypto";
 import { isAbsolute as isAbsolute3, relative, sep } from "node:path";
 
 // src/projects/hot-relocation.js
-import { createHash as createHash4, randomUUID as randomUUID6 } from "node:crypto";
+import { createHash as createHash4, randomUUID as randomUUID7 } from "node:crypto";
 import { mkdir as mkdir15, readFile as readFile8, readdir as readdir5, realpath as realpath4, rename as rename13, rm as rm4, stat as stat10, writeFile as writeFile13 } from "node:fs/promises";
 import { basename as basename5, dirname as dirname10, join as join18 } from "node:path";
 import { setTimeout as delay2 } from "node:timers/promises";
@@ -14672,7 +15038,7 @@ function createHotRelocation(ctx, moves) {
     const next = { ...record, ...change };
     await mkdir15(journal, { recursive: true, mode: 448 });
     const target = pathFor(record.id);
-    const temporary = `${target}.${randomUUID6()}.tmp`;
+    const temporary = `${target}.${randomUUID7()}.tmp`;
     try {
       await writeFile13(temporary, JSON.stringify(next), { flag: "wx", mode: 384, flush: true });
       await retry(() => rename13(temporary, target), (err) => err?.code === "EPERM" || err?.code === "EBUSY");
@@ -14963,7 +15329,7 @@ function applyProjects(ctx, moves) {
     async ({ project_id: id, title, message: message2 }, caller, signal) => {
       const project = await mutate(() => resolveProject(ctx, id, signal, true), signal);
       signal.throwIfAborted();
-      const created = await ctx.sessionController.create({ workspaceId: project.id, sessionId: `session-${randomUUID7()}` });
+      const created = await ctx.sessionController.create({ workspaceId: project.id, sessionId: `session-${randomUUID8()}` });
       const sessionId = created.sessionId;
       const result = { session_id: sessionId, project_id: project.id };
       try {
@@ -15047,7 +15413,7 @@ function applyProjects(ctx, moves) {
 }
 
 // src/message-edit/host.js
-import { randomUUID as randomUUID8 } from "node:crypto";
+import { randomUUID as randomUUID9 } from "node:crypto";
 var EDIT_API_BASE = "/dswb-msg-edit";
 var messageEditServices = ["webServer", "sessions", "agents"];
 var MAX_BODY_BYTES2 = 256 * 1024;
@@ -15220,6 +15586,8 @@ function applyMessageEdit(ctx, projection2 = {}) {
     const tree = rebuildEditTree(events);
     const view = computeTreeView(tree);
     st.tree = tree;
+    st.inactive = inactiveSegments(tree, events);
+    st.turnNumbers = void 0;
     st.hiddenRanges = view.hiddenRanges;
     st.hiddenTurns = view.hiddenRanges.length ? events.filter((e) => e?.type === "turn/start" && isSeqHidden(e.seq, view.hiddenRanges)).map((e) => e.data.turn) : [];
     st.switchers = view.switchers;
@@ -15241,7 +15609,9 @@ function applyMessageEdit(ctx, projection2 = {}) {
       running: agent?.status === "running",
       hiddenRanges: st.hiddenRanges.map((r) => ({ start: r.start, end: r.end })),
       hiddenTurns: st.hiddenTurns,
-      switchers: st.switchers
+      switchers: st.switchers,
+      inactive: st.inactive,
+      turnNumbers: st.tree.branchPoints.size ? st.turnNumbers ??= editTurnNumbers(eventsOf(session), st.tree) : void 0
     };
   }
   async function resolveLiveSessionAndAgent(sid, { needAgent = false } = {}) {
@@ -15369,7 +15739,7 @@ function applyMessageEdit(ctx, projection2 = {}) {
       if (rawText.length > 0) {
         content.push({ type: "text", text: rawText });
       }
-      const messageId = randomUUID8();
+      const messageId = randomUUID9();
       agent.followup({
         id: messageId,
         role: "user",
@@ -15392,10 +15762,9 @@ function applyMessageEdit(ctx, projection2 = {}) {
       return writeJson(res, 400, { ok: false, error: "missing sessionId" });
     }
     const sid = body.sessionId;
-    const branchPointId = typeof body.branchPointId === "string" ? body.branchPointId : "";
-    const targetVersionId = typeof body.targetVersionId === "string" ? body.targetVersionId : "";
-    if (!branchPointId || !targetVersionId) {
-      return writeJson(res, 400, { ok: false, error: "missing branchPointId or targetVersionId" });
+    const edits = Array.isArray(body.edits) ? body.edits : [{ branchPointId: body.branchPointId, versionId: body.targetVersionId }];
+    if (!edits.length || edits.some((e) => typeof e?.branchPointId !== "string" || typeof e?.versionId !== "string")) {
+      return writeJson(res, 400, { ok: false, error: "\u8BF7\u9009\u62E9\u7F16\u8F91\u7248\u672C" });
     }
     return withSessionLock(sid, async () => {
       const { session, agent } = await resolveLiveSessionAndAgent(sid, { needAgent: false });
@@ -15403,23 +15772,31 @@ function applyMessageEdit(ctx, projection2 = {}) {
       if (typeof session.append !== "function") {
         return writeJson(res, 501, { ok: false, error: "\u5F53\u524D DSH \u7248\u672C\u4E0D\u652F\u6301\u7248\u672C\u5207\u6362" });
       }
-      if (agent && agent.status === "running") {
-        await interruptAgentIfRunning(agent);
-      }
-      const events = eventsOf(session);
       const st = syncSessionState(session, { force: true });
-      const nextHookSeq = nextSeqOf(session, events);
-      let record;
-      try {
-        record = planSwitchRecord(st.tree, branchPointId, targetVersionId, nextHookSeq);
-      } catch (err) {
-        return writeJson(res, 404, { ok: false, error: String(err?.message || err) });
+      let parent;
+      let changed = false;
+      for (const edit of edits) {
+        const bp = st.tree.branchPoints.get(edit.branchPointId);
+        if (!bp?.versionIds.includes(edit.versionId) || parent && bp.parentVersionId !== parent) {
+          return writeJson(res, 409, { ok: false, error: "\u8BE5\u7F16\u8F91\u7248\u672C\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9" });
+        }
+        parent = edit.versionId;
+        changed ||= bp.activeVersionId !== edit.versionId;
       }
-      if (record) {
-        session.append("hook/invoked", record);
+      const running = agent?.status === "running";
+      if (body.checkOnly) return writeJson(res, 200, { ok: true, running });
+      if (changed && running && body.allowInterrupt !== true) {
+        return writeJson(res, 409, { ok: false, requiresInterrupt: true });
       }
+      if (changed && running) await interruptAgentIfRunning(agent);
+      for (const edit of edits) {
+        const events = eventsOf(session);
+        const record = planSwitchRecord(rebuildEditTree(events), edit.branchPointId, edit.versionId, nextSeqOf(session, events));
+        if (record) session.append("hook/invoked", record);
+      }
+      const { branchPointId, versionId: targetVersionId } = edits.at(-1);
       const nextState = syncSessionState(session, { force: true });
-      if (record) {
+      if (changed) {
         try {
           ctx.emit?.("dswb:message-edit/context-changed", {
             sessionId: sid,
@@ -15806,7 +16183,7 @@ function applyDiagrams(ctx, options = {}) {
 }
 
 // src/updater/host.js
-import { randomUUID as randomUUID9 } from "node:crypto";
+import { randomUUID as randomUUID10 } from "node:crypto";
 import { existsSync as existsSync2, readFileSync as readFileSync9 } from "node:fs";
 import { stat as stat12 } from "node:fs/promises";
 import { homedir as homedir11 } from "node:os";
@@ -17446,8 +17823,8 @@ async function installDownloadedTarball(tgzPath, expectedVersion, profileEnv, op
 
 // src/updater/host.js
 var updaterServices = ["webServer"];
-var BUILD_STAMP2 = true ? "2.3.5+e6622ddb" : "dev";
-var PLUGIN_VERSION = true ? "2.3.5" : null;
+var BUILD_STAMP2 = true ? "2.4.1+7cc30db2" : "dev";
+var PLUGIN_VERSION = true ? "2.4.1" : null;
 function resolveCurrentVersion(override) {
   if (typeof override === "string" && override.trim()) {
     return normalizeVersion(override) || override.trim();
@@ -17896,7 +18273,7 @@ function createUpdaterController(ctx, options = {}) {
       }
       if (!agent || typeof agent.followup !== "function") return null;
       agent.followup({
-        id: randomUUID9(),
+        id: randomUUID10(),
         role: "user",
         source: { kind: "user" },
         content: [{ type: "text", text: prompt }]

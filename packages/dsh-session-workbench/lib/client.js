@@ -30,8 +30,8 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // src/client.js
 var client_exports = {};
 __export(client_exports, {
-  apply: () => apply8,
-  inject: () => inject8
+  apply: () => apply9,
+  inject: () => inject9
 });
 module.exports = __toCommonJS(client_exports);
 
@@ -521,9 +521,16 @@ function installNavigation(ctx) {
       target && current2?.settings == null && (0, import_react_dom.createPortal)(/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Navigation, { place: strip ? "strip" : "logo" }), target)
     ] });
   }
+  let lastSessionId;
   function View({ sessionId, useStore, selectView }) {
     const view = useStore((state) => state.view) ?? "chat";
     (0, import_react.useLayoutEffect)(() => {
+      const switched = lastSessionId && lastSessionId !== sessionId;
+      lastSessionId = sessionId;
+      if (view === "dswb-fork-family-tree" && switched && !pending2) {
+        selectView("chat");
+        return;
+      }
       const seat = { id: sessionId, select: selectView, view };
       session = seat;
       schedule();
@@ -535,7 +542,10 @@ function installNavigation(ctx) {
   }
   function Right({ sessionId, useStore }) {
     const surface = useStore((state) => state.bySession[sessionId]?.layout);
-    (0, import_react.useLayoutEffect)(schedule, [surface]);
+    (0, import_react.useLayoutEffect)(() => {
+      schedule();
+      window.dispatchEvent(new Event("dswb:sidebar-selection"));
+    }, [surface]);
     return null;
   }
   function Settings({ useStore, actions }) {
@@ -639,6 +649,31 @@ function installNavigation(ctx) {
 
 // src/sidechat/client.jsx
 var import_react2 = __toESM(require("react"), 1);
+
+// src/sidechat/visibility.js
+var usage = /* @__PURE__ */ new Map();
+var hidden = /* @__PURE__ */ new Set();
+var getHiddenSides = () => hidden;
+var listeners = /* @__PURE__ */ new Set();
+var getSideUsage = () => usage;
+function subscribeSideUsage(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+function updateSideUsage(lineage) {
+  const next = /* @__PURE__ */ new Map();
+  const inactive = /* @__PURE__ */ new Set();
+  for (const [id, info] of lineage) {
+    if (info?.origin === "side" && info.inactive) inactive.add(id);
+    if (info?.origin === "side" && typeof info.empty === "boolean") next.set(id, !info.empty);
+  }
+  if (inactive.size === hidden.size && [...inactive].every((id) => hidden.has(id)) && next.size === usage.size && [...next].every(([id, value]) => usage.get(id) === value)) return;
+  hidden = inactive;
+  usage = next;
+  for (const listener of listeners) listener();
+}
+
+// src/sidechat/client.jsx
 var import_jsx_runtime2 = require("react/jsx-runtime");
 var style = `
 .dswb-side-btn{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 6px;border:0;border-radius:8px;background:none;font:inherit;font-size:12px;color:var(--dsw-alias-label-secondary);cursor:pointer}
@@ -746,6 +781,11 @@ function SideTools({ ctx, sessionId, parentId }) {
     if (sidebar?.isFullscreen?.()) sidebar.exitFullscreen();
     dialog.current.close();
   });
+  const branch = () => run(async () => {
+    const child = await forkInPane(ctx, sessionId);
+    dialog.current?.close();
+    showChild(ctx, child);
+  });
   const fork = () => run(async () => {
     const id = await sessions.fork({ sessionId });
     dialog.current.close();
@@ -797,6 +837,7 @@ function SideTools({ ctx, sessionId, parentId }) {
       ] }),
       error && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { role: "alert", children: error }),
       /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("footer", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", disabled: busy || !items.length || !canQuote, onClick: branch, children: "\u5206\u53C9\u4E3A\u4FA7\u804A" }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", disabled: busy || !items.length || sessions.list.getSnapshot().byId[sessionId]?.running, title: "\u590D\u5236\u5230\u6700\u8FD1\u5DF2\u5B8C\u6210\u7684\u8F6E\u6B21\uFF0C\u4FDD\u7559\u539F\u4FA7\u804A", onClick: fork, children: "\u53E6\u5B58\u4E3A\u72EC\u7ACB\u4F1A\u8BDD" }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", className: "dswb-side-primary", disabled: busy || !canQuote || !selected.size, onClick: quote, children: [
           "\u5F15\u7528\u5230\u4E3B\u5BF9\u8BDD",
@@ -806,7 +847,102 @@ function SideTools({ ctx, sessionId, parentId }) {
     ] })
   ] });
 }
+async function forkInPane(ctx, sessionId, atSeq) {
+  const child = await requestSidechat(sessionId, { action: "fork", atSeq });
+  const list = ctx.get("sessions").list;
+  if (!list.getSnapshot().byId[child.id]) {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        off();
+        reject(new Error("\u5DF2\u521B\u5EFA\u4FA7\u804A\uFF0C\u4F46\u672A\u6536\u5230\u4F1A\u8BDD\u5217\u8868\u66F4\u65B0"));
+      }, 1e4);
+      const check = () => {
+        if (list.getSnapshot().byId[child.id]) {
+          clearTimeout(timer);
+          off();
+          resolve();
+        }
+      };
+      const off = list.subscribe(check);
+      check();
+    });
+  }
+  return child;
+}
+function showChild(ctx, child) {
+  if (!openSidechat(ctx, child.id, { origin: "side", parentSession: child.parentSession }, { reuseMounted: true })) {
+    throw new Error("\u65E0\u6CD5\u5728\u6765\u6E90\u4F1A\u8BDD\u4E2D\u6253\u5F00\u4FA7\u804A");
+  }
+}
+function installSideFork(ctx) {
+  const ui = ctx.get("uiWorkspace");
+  if (!ui?.forkSession || !ui.openSession || !Object.isExtensible(ui)) return;
+  const fork = ui.forkSession, open = ui.openSession;
+  const previousFork = Object.getOwnPropertyDescriptor(ui, "forkSession");
+  const previousOpen = Object.getOwnPropertyDescriptor(ui, "openSession");
+  if ([previousFork, previousOpen].some((descriptor) => descriptor && !descriptor.configurable)) return;
+  const children = /* @__PURE__ */ new Map();
+  const report = (error) => {
+    window.dispatchEvent(new CustomEvent("dswb:side-fork-failed", { detail: error.message || "\u65E0\u6CD5\u521B\u5EFA\u4FA7\u804A\u5206\u652F" }));
+    throw error;
+  };
+  const forkSession = async function(sid, onCreated, options) {
+    if (ctx.get("sessions").list.getSnapshot().byId[sid]?.origin !== "side") return fork.apply(this, arguments);
+    const child = await forkInPane(ctx, sid, options?.atSeq).catch(report);
+    children.set(child.id, child);
+    setTimeout(() => children.delete(child.id), 1e3);
+    onCreated?.(child.id);
+    return child.id;
+  };
+  const openSession = function(target) {
+    const child = children.get(target);
+    if (!child) return open.apply(this, arguments);
+    children.delete(target);
+    try {
+      showChild(ctx, child);
+    } catch (error) {
+      report(error);
+    }
+  };
+  Object.defineProperties(ui, {
+    forkSession: { value: forkSession, configurable: true, writable: true },
+    openSession: { value: openSession, configurable: true, writable: true }
+  });
+  return () => {
+    for (const [key, value, old] of [["forkSession", forkSession, previousFork], ["openSession", openSession, previousOpen]]) {
+      if (ui[key] !== value) continue;
+      if (old) Object.defineProperty(ui, key, old);
+      else delete ui[key];
+    }
+  };
+}
+function followVersions(ctx) {
+  const sidebar = ctx.get("sidebarRight");
+  const parked = /* @__PURE__ */ new Map();
+  const sync = () => {
+    const hidden2 = getHiddenSides();
+    for (const tab of sidebar.openTabs?.getSnapshot?.() ?? []) {
+      if (!tab.contentId?.startsWith("dsh-resource://sidechat/session/")) continue;
+      const id = decodeURIComponent(tab.contentId.split("/").at(-1));
+      if (!hidden2.has(id)) continue;
+      const active = sidebar.mounted.getSnapshot() === tab.sessionId && activeSidechatId(sidebar) === id;
+      parked.set(id, { parent: tab.sessionId, active: active || parked.get(id)?.active });
+      if (getSideUsage().get(id)) sidebar.closeIn(tab.sessionId, tab.tabId);
+      else if (active) sidebar.toggleExpanded();
+    }
+    for (const [id, old] of parked) {
+      if (hidden2.has(id)) continue;
+      parked.delete(id);
+      if (!old.active || sidebar.mounted.getSnapshot() !== old.parent) continue;
+      if (ctx.get("sessions").list.getSnapshot().byId[id]) openSidechat(ctx, id, null, { reuseMounted: true });
+    }
+  };
+  sync();
+  return subscribeSideUsage(sync);
+}
 function applySideTools(ctx) {
+  ctx.effect(() => installSideFork(ctx));
+  ctx.effect(() => followVersions(ctx));
   ctx.effect(() => {
     const css = document.createElement("style");
     css.textContent = style;
@@ -3351,7 +3487,7 @@ function applyCompactionClient(ctx) {
 }
 
 // src/client.js
-var import_react23 = __toESM(require("react"), 1);
+var import_react24 = __toESM(require("react"), 1);
 
 // src/manager/client/index.jsx
 var import_react18 = __toESM(require("react"), 1);
@@ -3526,6 +3662,23 @@ function activityViewRows(rows, view) {
   const [, , , matches2, field = "recentAt"] = activityViews.find(([id]) => id === view) ?? [];
   return rows.filter((row) => !matches2 || matches2(row)).map((row) => ({ ...row, sortAt: view === "draft" ? row.lastInputAt : row[field] || row.activityAt || row.updatedAt || 0 })).sort((a, b) => b.sortAt - a.sortAt || a.id.localeCompare(b.id));
 }
+function messageFamilies(all, view) {
+  const parents = new Map(all.filter((r) => r.origin !== "side").map((r) => [r.id, r]));
+  const groups = /* @__PURE__ */ new Map();
+  for (const row of activityViewRows(all, view)) {
+    const key = row.origin === "side" ? row.parentSession || row.id : row.id;
+    let family = groups.get(key);
+    if (!family) {
+      family = { ...row, parent: parents.get(key), children: [] };
+      groups.set(key, family);
+    }
+    if (row.origin === "side") family.children.push(row);
+    if (row.waiting) family.group = MESSAGE_GROUP.WAITING;
+    family.failed ||= row.failed;
+    family.unread ||= row.unread;
+  }
+  return [...groups.values()];
+}
 function projectActivity(items, byId, statuses, archivedIds, liveTimestamps, options = {}) {
   const counts = /* @__PURE__ */ new Map();
   const workspaceExtras = /* @__PURE__ */ new Map();
@@ -3549,6 +3702,7 @@ function projectActivity(items, byId, statuses, archivedIds, liveTimestamps, opt
     const session = byId[id];
     if (session.origin === "subagent") continue;
     const side = session.origin === "side";
+    if (side && options?.hiddenSides?.has(id)) continue;
     const owner = side && states2.has(session.parentId) ? session.parentId : id;
     const workspace = workspaceOf.get(owner) ?? workspaceOf.get(id);
     const child = children.get(id);
@@ -3828,6 +3982,12 @@ ${DOM_ATTRS.NATIVE_SCROLLPORT} ${DOM_ATTRS.NATIVE_LIST_AREA}{overflow-anchor:non
 .${CLS.MSG_SEC_HEAD}::after{content:"";flex:1;height:.5px;background:color-mix(in srgb,var(--dsw-alias-border-l1) 75%,transparent)}
 .${CLS.MSG_SEC_COUNT}{font-variant-numeric:tabular-nums;opacity:.85}
 .${CLS.MSG_LIST}{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
+.dswb-side-children.${CLS.MSG_LIST}{margin:0 0 4px 17px;padding-left:5px;border-left:1px solid var(--dsw-alias-border-l3,#8884)}
+.dswb-side-children .${CLS.MSG_ROW}{padding-block:5px;gap:5px}
+.dswb-side-children .${CLS.MSG_TITLE}{font-weight:450}
+.dswb-side-children .${CLS.MSG_WS}{display:none}
+.dswb-side-children .${CLS.MSG_META}:not(:has(.${CLS.MSG_TAGS})){display:none}
+.dswb-side-missing{display:block;padding:5px 12px;color:var(--dsw-alias-label-secondary);font-size:12px}
 .${CLS.MSG_ITEM}{position:relative;content-visibility:auto;contain-intrinsic-size:auto 52px}
 .${CLS.MSG_ITEM}::after{content:"";position:absolute;left:30px;right:10px;bottom:0;height:.5px;background:color-mix(in srgb,var(--dsw-alias-border-l1) 50%,transparent);pointer-events:none}
 .${CLS.MSG_ITEM}:last-child::after,.${CLS.MSG_ITEM}:has(> .${CLS.MSG_ROW}:hover)::after,.${CLS.MSG_ITEM}:has(> .${CLS.MSG_ROW}:focus-visible)::after,.${CLS.MSG_ITEM}:has(> .${CLS.MSG_ROW_ACTIVE})::after,.${CLS.MSG_ITEM}:has(+ .${CLS.MSG_ITEM} > .${CLS.MSG_ROW}:hover)::after,.${CLS.MSG_ITEM}:has(+ .${CLS.MSG_ITEM} > .${CLS.MSG_ROW}:focus-visible)::after,.${CLS.MSG_ITEM}:has(+ .${CLS.MSG_ITEM} > .${CLS.MSG_ROW_ACTIVE})::after{opacity:0}
@@ -4521,7 +4681,7 @@ function partitionMessageRows(rows, { visibleLimit = LIMITS.INITIAL_PAGE_SIZE, r
     remaining
   };
 }
-function renderMessageRow({ row, session, status, currentId, now, onSelectSession }) {
+function renderMessageRow({ row, session, status, currentId, now, onSelectSession, children }) {
   const isCurrent = row.id === currentId;
   const rawTitle = typeof row.title === "string" ? row.title.trim() : "";
   const title = rawTitle !== "" ? rawTitle : session?.blank ? getMessage("msg.newSession") : getMessage("msg.untitled");
@@ -4531,7 +4691,6 @@ function renderMessageRow({ row, session, status, currentId, now, onSelectSessio
   const absTime = activityTimeTitle(row) || formatAbsoluteTime(displayTime);
   const summary = row.failed && row.errorText ? row.errorText : extractNativeSummary(row, session, title);
   const badges = activityBadges(row, status);
-  if (row.origin === "side") badges.unshift({ cls: CLS.TAG_BG, text: currentLanguage() === "zh" ? "\u4FA7\u804A" : "Side chat" });
   const edited = row.hasDraft && row.lastInputAt > 0 && row.lastInputAt === displayTime;
   const rowClasses = [CLS.MSG_ROW];
   if (isCurrent) rowClasses.push(CLS.MSG_ROW_ACTIVE);
@@ -4597,7 +4756,8 @@ function renderMessageRow({ row, session, status, currentId, now, onSelectSessio
         ),
         summary !== "" && h("span", { className: CLS.MSG_SUMMARY, title: summary }, summary)
       )
-    )
+    ),
+    children
   );
 }
 function renderRowList(items, context) {
@@ -4605,14 +4765,27 @@ function renderRowList(items, context) {
   return h(
     "ul",
     { className: CLS.MSG_LIST },
-    items.map((row) => renderMessageRow({
-      row,
-      session: context.sessions?.[row.id],
-      status: context.statuses?.get?.(row.id),
-      currentId: context.currentId,
-      now: context.now,
-      onSelectSession: context.onSelectSession
-    }))
+    items.map((family) => {
+      const render = (row, children) => renderMessageRow({
+        row,
+        children,
+        session: context.sessions?.[row.id],
+        status: context.statuses?.get?.(row.id),
+        currentId: context.currentId,
+        now: context.now,
+        onSelectSession: context.onSelectSession
+      });
+      const nested = family.children.length ? h("ul", {
+        className: CLS.MSG_LIST + " dswb-side-children",
+        "aria-label": currentLanguage() === "zh" ? "\u4FA7\u804A" : "Side chats"
+      }, family.children.map((row) => render(row))) : null;
+      return family.parent ? render(family.parent, nested) : h(
+        "li",
+        { key: family.id, className: CLS.MSG_ITEM },
+        h("span", { className: "dswb-side-missing" }, currentLanguage() === "zh" ? "\u6765\u6E90\u4F1A\u8BDD\u4E0D\u53EF\u7528" : "Source unavailable"),
+        nested
+      );
+    })
   );
 }
 function renderSection(title, totalCount, items, context) {
@@ -4685,7 +4858,7 @@ function MessagesView({
   onReturnToTabs
 }) {
   const grouped = activityView === "grouped";
-  const rows = activityViewRows(allRows, activityView);
+  const rows = messageFamilies(allRows, activityView);
   const { totals, slices, shownCount, expandedTotal, remaining } = partitionMessageRows(rows, {
     visibleLimit,
     readCollapsed: grouped && readCollapsed
@@ -4783,11 +4956,11 @@ function MessagesView({
 
 // src/workspace-status/snapshot.js
 var current = /* @__PURE__ */ new Map();
-var listeners = /* @__PURE__ */ new Set();
+var listeners2 = /* @__PURE__ */ new Set();
 var getActivityRows = () => current;
 function subscribeActivity(listener) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  listeners2.add(listener);
+  return () => listeners2.delete(listener);
 }
 function publishActivity(rows, drafts) {
   const next = new Map(rows.map((row) => [row.id, row]));
@@ -4807,7 +4980,7 @@ function publishActivity(rows, drafts) {
     if (!changed) return;
   }
   current = next;
-  for (const listener of listeners) listener(current);
+  for (const listener of listeners2) listener(current);
 }
 
 // src/workspace-status/sidebar.js
@@ -7670,6 +7843,28 @@ function SessionPreferences({
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "dsm-pref", children: [
       /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("label", { className: "dsm-pref-name", htmlFor: "dswb-subagent-button", children: "\u4FA7\u680F\u5B50\u4EE3\u7406\u6309\u94AE" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { children: "\u5C55\u5F00\u6216\u6536\u8D77\u4F1A\u8BDD\u4E0B\u7684\u5B50\u4EE3\u7406\u3002\u60AC\u505C\u6A21\u5F0F\u4E5F\u652F\u6301\u952E\u76D8\u805A\u7126\u3002" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+        "select",
+        {
+          id: "dswb-subagent-button",
+          defaultValue: localStorage.getItem("dswb-subagent-button") || "hover",
+          onChange: (event) => {
+            localStorage.setItem("dswb-subagent-button", event.target.value);
+            window.dispatchEvent(new Event("dswb:subagent-button"));
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("option", { value: "hover", children: "\u60AC\u505C\u65F6\u663E\u793A" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("option", { value: "always", children: "\u59CB\u7EC8\u663E\u793A" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("option", { value: "off", children: "\u9690\u85CF" })
+          ]
+        }
+      )
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "dsm-pref", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
         /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("label", { className: "dsm-pref-name", htmlFor: "dsm-draft-sort", children: "\u4FA7\u680F\u8349\u7A3F\u6392\u5E8F" }),
         /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { children: "\u7F6E\u9876\u8349\u7A3F\u5728\u6D88\u606F\u680F\u5355\u72EC\u5206\u7EC4\u3002\u624B\u52A8\u6392\u5E8F\u65F6\u53EA\u663E\u793A\u56FE\u6807\u3002" })
       ] }),
@@ -7712,6 +7907,70 @@ function ReadStatus({ failed, retry }) {
 // src/manager/client/fork-family-tree.jsx
 var import_react12 = __toESM(require("react"), 1);
 var import_react_dom3 = require("react-dom");
+
+// src/message-edit/switch.js
+var VERSION_CHANGE = "dswb:version-change";
+function publishVersion(data) {
+  window.dispatchEvent(new CustomEvent(VERSION_CHANGE, { detail: data }));
+}
+function confirmVersion(index, running, search2) {
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    const heading = document.createElement("strong");
+    const text = document.createElement("p");
+    const footer = document.createElement("div");
+    const cancel = document.createElement("button");
+    const accept = document.createElement("button");
+    dialog.className = "dswb-version-dialog";
+    dialog.style.cssText = "box-sizing:border-box;width:min(370px,calc(100vw - 32px));margin:auto;padding:22px;border:1px solid var(--dsw-alias-border-l3,#8884);border-radius:16px;background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);box-shadow:0 16px 60px #0003;font:inherit;font-size:14px";
+    heading.textContent = search2 ? "\u5207\u6362\u5230\u547D\u4E2D\u7684\u7F16\u8F91\u7248\u672C\uFF1F" : "\u5207\u6362\u7F16\u8F91\u7248\u672C\uFF1F";
+    dialog.setAttribute("aria-label", heading.textContent);
+    text.style.cssText = "margin:12px 0 20px;line-height:1.65";
+    text.textContent = (running ? "\u4F1A\u8BDD\u6B63\u5728\u8FD0\u884C\uFF0C\u5207\u6362\u53EF\u80FD\u6253\u65AD\u5F53\u524D\u56DE\u590D\u3002" : "") + (search2 ? "\u5C06\u5207\u6362\u5230" + (index ? "\u7248\u672C " + index : "\u5BF9\u5E94\u7248\u672C") + "\u5E76\u5B9A\u4F4D\u5230\u641C\u7D22\u7ED3\u679C\u3002" : "") + "\u5F53\u524D\u7248\u672C\u548C\u540E\u7EED\u6D88\u606F\u4F1A\u4FDD\u7559\uFF0C\u968F\u65F6\u53EF\u4EE5\u5207\u56DE\u3002";
+    footer.style.cssText = "display:flex;justify-content:flex-end;gap:10px";
+    cancel.textContent = "\u53D6\u6D88";
+    accept.textContent = search2 ? "\u5207\u6362\u5E76\u8DF3\u8F6C" : "\u7EE7\u7EED\u5207\u6362";
+    for (const button of [cancel, accept]) {
+      button.type = "button";
+      button.style.cssText = "cursor:pointer;font:inherit;padding:7px 14px;border:0;border-radius:8px;color:inherit;background:var(--dsw-alias-interactive-bg-hover,#8882)";
+      button.onclick = () => dialog.close(button === accept ? "yes" : "no");
+    }
+    accept.style.background = "var(--dsw-alias-state-business-primary,#365dcc)";
+    accept.style.color = "var(--dsw-alias-label-on-color,#fff)";
+    footer.append(cancel, accept);
+    dialog.append(heading, text, footer);
+    dialog.onclose = () => {
+      dialog.remove();
+      resolve(dialog.returnValue === "yes");
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+    cancel.focus();
+  });
+}
+async function switchEdits(sessionId, edits, search2 = false) {
+  const post = async (options) => {
+    const res = await fetch("/dswb-msg-edit/switch", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ sessionId, edits, ...options })
+    });
+    const data = await res.json();
+    if (!data.ok && !data.requiresInterrupt) throw new Error(data.error || "\u5207\u6362\u7F16\u8F91\u7248\u672C\u5931\u8D25");
+    return data;
+  };
+  const { running } = await post({ checkOnly: true });
+  if ((search2 || running) && !await confirmVersion(edits.at(-1)?.index, running, search2)) return null;
+  let state = await post({ allowInterrupt: running });
+  if (state.requiresInterrupt) {
+    if (!await confirmVersion(null, true, false)) return null;
+    state = await post({ allowInterrupt: true });
+  }
+  publishVersion(state);
+  return state;
+}
+
+// src/manager/client/fork-family-tree.jsx
 var import_jsx_runtime8 = require("react/jsx-runtime");
 var VIEW_SLOT_NAME = "conversation.view";
 var VIEW_SLOT_ID = "dswb-fork-family-tree";
@@ -7890,7 +8149,15 @@ var FORK_TREE_CSS = `
 @media (hover:hover){.dswb-fft-turn-card:hover{border-color:var(--fft-stroke)}}
 .dswb-fft-turn-card.is-selected{border-color:var(--dsw-alias-state-business-primary,#5b7cfa);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary,#5b7cfa) 26%,transparent)}
 .dswb-fft-turn-head{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:10px;color:var(--dsw-alias-label-tertiary,#8b95a7);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-.dswb-fft-turn-badges{display:inline-flex;align-items:center;gap:4px;min-width:0}
+.dswb-fft-turn-badges{display:inline-flex;align-items:center;gap:3px;min-width:0;max-width:100%}
+.dswb-fft-interrupted{color:var(--dsw-alias-state-warn-primary,#c0782a);font-size:10px;line-height:16px;font-weight:600;white-space:nowrap}
+.dswb-fft-turn-badges .dswb-fft-side{padding:1px 3px;font-size:10px;gap:2px}
+.dswb-fft-turn-badges .dswb-fft-edit-pill{padding:0 4px;color:var(--dsw-alias-label-primary);background:var(--fft-tint)}
+.dswb-fft-turn-badges .dswb-fft-goal-pill{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dswb-fft-stack-top-row .dswb-fft-stack-range{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dswb-fft-stack-top-row .dswb-fft-stack-count,.dswb-fft-stack-top-row .dswb-fft-stack-badges{flex:none}
+.dswb-fft-stack-top-row .dswb-fft-stack-count{padding:1px 3px;gap:1px}
+.dswb-fft-stack-top .dswb-fft-stack-top-row{gap:3px}
 .dswb-fft-turn-card.is-edited,.dswb-fft-fork-card.is-edited{border-color:color-mix(in srgb,#f59e0b 65%,var(--dsw-alias-border-l2,#8885));box-shadow:3px 3px 0 color-mix(in srgb,#f59e0b 24%,var(--dsw-alias-bg-layer-1,#161b26)),6px 6px 0 color-mix(in srgb,#f59e0b 12%,var(--dsw-alias-bg-layer-1,#161b26))}
 .dswb-fft-edit-pill{appearance:none;display:inline-flex;align-items:center;gap:2px;font-size:9.5px;font-weight:600;padding:0 5px;height:16px;line-height:16px;border-radius:999px;border:.5px solid color-mix(in srgb,#f59e0b 48%,transparent);background:color-mix(in srgb,#f59e0b 16%,transparent);color:color-mix(in srgb,#fbbf24 82%,var(--dsw-alias-label-primary,inherit));cursor:pointer;white-space:nowrap}
 @media (hover:hover){.dswb-fft-edit-pill:hover{background:color-mix(in srgb,#f59e0b 28%,transparent)}}
@@ -7904,9 +8171,9 @@ var FORK_TREE_CSS = `
 .dswb-fft-branch-card.is-working,.dswb-fft-turn-card.is-working,.dswb-fft-fork-card.is-working,.dswb-fft-stack.is-working .dswb-fft-stack-top{border-color:var(--dsw-alias-state-business-primary,#5b7cfa)!important;animation:dswb-fft-working-pulse 1.5s ease-in-out infinite}
 .dswb-fft-working-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#38bdf8;box-shadow:0 0 0 2px color-mix(in srgb,#38bdf8 30%,transparent);flex:none;animation:dswb-fft-working-pulse 1.5s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){.dswb-fft-flow-line{stroke-dasharray:none;animation:none}.dswb-fft-branch-card.is-working,.dswb-fft-turn-card.is-working,.dswb-fft-fork-card.is-working,.dswb-fft-stack.is-working .dswb-fft-stack-top,.dswb-fft-working-dot{animation:none;box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary,#5b7cfa)}}
-.dswb-fft-edit-pop{position:fixed;z-index:2147483610;width:min(320px,calc(100vw - 24px));max-height:min(340px,calc(100vh - 80px));overflow-y:auto;padding:8px;border-radius:12px;background:var(--dsw-menu-surface-fill,var(--dsw-alias-bg-layer-2,#1b2230));backdrop-filter:var(--dsw-menu-backdrop-filter,blur(20px) saturate(140%));box-shadow:var(--dsw-elevation-prominent,0 10px 28px rgba(0,0,0,.38)),inset 0 0 0 1px color-mix(in srgb,#f59e0b 42%,var(--dsw-alias-border-l2,#8884));color:var(--dsw-alias-label-primary,#e6eaf2);display:flex;flex-direction:column;gap:5px}
+.dswb-fft-edit-pop{position:fixed;box-sizing:border-box;z-index:2147483610;width:min(320px,calc(100vw - 24px));max-height:min(340px,calc(100vh - 80px));overflow-y:auto;padding:8px;border-radius:12px;background:var(--dsw-menu-surface-fill,var(--dsw-alias-bg-layer-2,#1b2230));backdrop-filter:var(--dsw-menu-backdrop-filter,blur(20px) saturate(140%));box-shadow:var(--dsw-elevation-prominent,0 10px 28px rgba(0,0,0,.38)),inset 0 0 0 1px color-mix(in srgb,#f59e0b 42%,var(--dsw-alias-border-l2,#8884));color:var(--dsw-alias-label-primary,#e6eaf2);display:flex;flex-direction:column;gap:5px}
 .dswb-fft-edit-pop-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 5px;font-size:11px;font-weight:600;color:color-mix(in srgb,#fbbf24 80%,var(--dsw-alias-label-primary,inherit));border-bottom:.5px solid var(--dsw-alias-border-l1,rgba(128,128,128,.2))}
-.dswb-fft-edit-ver{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:6px 8px;border-radius:8px;border:.5px solid transparent;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#161b26) 75%,transparent);color:inherit;font:inherit;font-size:11.5px;text-align:left;cursor:pointer;transition:background-color .14s ease,border-color .14s ease}
+.dswb-fft-edit-ver{display:flex;flex:none;box-sizing:border-box;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:6px 8px;border-radius:8px;border:.5px solid transparent;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#161b26) 75%,transparent);color:inherit;font:inherit;font-size:11.5px;text-align:left;cursor:pointer;transition:background-color .14s ease,border-color .14s ease}
 @media (hover:hover){.dswb-fft-edit-ver:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.16))}}
 .dswb-fft-edit-ver.is-latest{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#5b7cfa) 42%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#5b7cfa) 12%,transparent)}
 .dswb-fft-edit-ver-main{flex:1;min-width:0;display:flex;align-items:center;gap:5px;overflow:hidden}
@@ -8018,7 +8285,7 @@ function segmentBranchTurns(sessionId, ownTurns, forkTurnsSet, foldThreshold = F
     if (forkTurnsSet.has(t.turn)) {
       flushRun();
       segments.push({ kind: "fork", id: `${sessionId}:fork-${t.turn}`, turn: t });
-    } else if (sideTurns?.has(t.turn)) {
+    } else if (sideTurns?.has(t.turn) || t.editHistory || t.interrupted) {
       flushRun();
       segments.push({ kind: "turn", id: sessionId + ":t" + t.turn, turn: t });
     } else {
@@ -8928,6 +9195,7 @@ function ForkFamilyTreeCanvas({ sessionId, getSideId, openSession, liveRunningId
   const [zoom, setZoom] = (0, import_react12.useState)(() => position?.zoom ?? 1);
   const [menu, setMenu] = (0, import_react12.useState)(null);
   const [editPopover, setEditPopover] = (0, import_react12.useState)(null);
+  const editPopoverRef = (0, import_react12.useRef)(null);
   const [renameForm, setRenameForm] = (0, import_react12.useState)(null);
   const [pendingOps, setPendingOps] = (0, import_react12.useState)({});
   const [notice, setNotice] = (0, import_react12.useState)(null);
@@ -9188,35 +9456,90 @@ function ForkFamilyTreeCanvas({ sessionId, getSideId, openSession, liveRunningId
   );
   const openEditPopover = (0, import_react12.useCallback)((ev, node, turn) => {
     ev.stopPropagation();
-    const rect = ev.currentTarget.getBoundingClientRect();
-    const x = Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - 332));
-    const y = Math.min(rect.bottom + 6, Math.max(12, window.innerHeight - 280));
-    setEditPopover((prev) => prev && prev.turn === turn && prev.node?.id === node?.id ? null : { x, y, node, turn });
+    const anchor = ev.currentTarget;
+    setEditPopover((prev) => prev?.anchor === anchor ? null : { anchor, node, turn });
   }, []);
+  (0, import_react12.useLayoutEffect)(() => {
+    const popup = editPopoverRef.current;
+    const viewport = viewportRef.current;
+    if (!editPopover || !popup || !viewport) return;
+    const { anchor } = editPopover;
+    const close = () => setEditPopover(null);
+    const outside = (ev) => {
+      if (!popup.contains(ev.target) && !anchor.contains(ev.target)) close();
+    };
+    const position2 = () => {
+      if (!anchor.isConnected) return close();
+      const bounds = viewport.getBoundingClientRect();
+      const card = anchor.closest(".dswb-fft-turn-card, .dswb-fft-fork-card");
+      const rect = (card || anchor).getBoundingClientRect();
+      if (rect.bottom < bounds.top || rect.top > bounds.bottom || rect.right < bounds.left || rect.left > bounds.right) return close();
+      const width = Math.min(320, Math.max(0, bounds.width - 16));
+      const below = bounds.bottom - rect.bottom - 14;
+      const above = rect.top - bounds.top - 14;
+      popup.style.width = width + "px";
+      popup.style.left = Math.max(bounds.left + 8, Math.min(rect.left, bounds.right - width - 8)) + "px";
+      const down = below >= Math.min(340, popup.scrollHeight) || below >= above;
+      popup.style.maxHeight = Math.max(0, Math.min(340, down ? below : above)) + "px";
+      popup.style.top = (down ? rect.bottom + 6 : rect.top - popup.offsetHeight - 6) + "px";
+    };
+    position2();
+    popup.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
+    const resize = new ResizeObserver(position2);
+    resize.observe(viewport);
+    viewport.addEventListener("scroll", position2);
+    document.addEventListener("pointerdown", outside, true);
+    return () => {
+      resize.disconnect();
+      viewport.removeEventListener("scroll", position2);
+      document.removeEventListener("pointerdown", outside, true);
+    };
+  }, [editPopover]);
+  const switchingRef = (0, import_react12.useRef)(false);
+  const switchAnchor = (0, import_react12.useRef)(null);
   const switchEditVersion = (0, import_react12.useCallback)(async (node, branchPointId, version) => {
-    if (!node || node.virtual || !branchPointId || !version?.id) return;
+    if (switchingRef.current || !version?.id || !branchPointId || node?.virtual) return;
     setEditPopover(null);
+    if (version.isActive) return;
+    switchingRef.current = true;
+    const previous2 = layout.items.find((i) => i.node.id === node.id && i.seg?.turn?.editHistory?.branchPointId === branchPointId);
     try {
-      if (!version.isActive) {
-        await fetch("/dswb-msg-edit/switch", {
-          method: "POST",
-          headers: { "content-type": "application/json", accept: "application/json" },
-          body: JSON.stringify({
-            sessionId: node.id,
-            branchPointId,
-            versionId: version.id
-          })
-        });
-      }
-      openSession(node, {
-        turn: version.userMsgSeq != null ? void 0 : void 0,
-        startSeq: version.userMsgSeq ?? void 0,
-        messageId: version.messageId ?? null
-      });
-    } catch {
-      openSession(node);
+      const state = await switchEdits(node.id, [{ branchPointId, versionId: version.id, index: version.index }]);
+      if (!state || !mountedRef.current) return;
+      switchAnchor.current = { previous: previous2, branchPointId, id: node.id, version: version.id };
+      setMenu(null);
+      setSideFocus(null);
+      setSelected(null);
+      await fetchTree();
+    } catch (failure) {
+      showNotice("error", failure.message);
+    } finally {
+      switchingRef.current = false;
     }
-  }, [openSession]);
+  }, [layout, fetchTree, showNotice]);
+  (0, import_react12.useEffect)(() => {
+    const onChange = () => {
+      if (!switchingRef.current) scheduleRefresh();
+    };
+    window.addEventListener(VERSION_CHANGE, onChange);
+    return () => window.removeEventListener(VERSION_CHANGE, onChange);
+  }, [scheduleRefresh]);
+  (0, import_react12.useLayoutEffect)(() => {
+    const anchor = switchAnchor.current;
+    const viewport = viewportRef.current;
+    if (!anchor || !viewport) return;
+    const current2 = layout.items.find((i) => i.node.id === anchor.id && i.seg?.turn?.editHistory?.branchPointId === anchor.branchPointId);
+    if (current2?.seg.turn.editHistory.activeVersionId !== anchor.version) return;
+    switchAnchor.current = null;
+    if (anchor.previous) {
+      viewport.scrollLeft += (current2.x - anchor.previous.x) * zoom;
+      viewport.scrollTop += (current2.y - anchor.previous.y) * zoom;
+    }
+    setSelected({ kind: "turn", id: current2.id, turn: current2.seg.turn, node: current2.node, fanout: current2.fanout });
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      viewport.querySelector(".dswb-fft-stage")?.animate?.([{ opacity: 0.65 }, { opacity: 1 }], { duration: 155, easing: "ease-out" });
+    }
+  }, [layout, zoom]);
   const renderSideLink = (sides, turn) => {
     if (!sides?.length) return null;
     const label = (turn ? "\u7B2C " + turn.turn + " \u8F6E\u7684" : "\u5206\u652F\u6811\u4E2D\u7684") + " " + sides.length + " \u4E2A\u4FA7\u804A";
@@ -9239,7 +9562,7 @@ function ForkFamilyTreeCanvas({ sessionId, getSideId, openSession, liveRunningId
         children: [
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 16 16", "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: "1.4", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("path", { d: "M3.5 2.5h9a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-6L3 14v-2.5A2 2 0 0 1 1.5 9.5v-5a2 2 0 0 1 2-2ZM5 6h6M5 8.5h4" }) }),
           sides.length,
-          " \u4FA7\u804A"
+          turn && (turn.editHistory || turn.autoGroup || turn.interrupted) ? "" : " \u4FA7\u804A"
         ]
       }
     );
@@ -9249,16 +9572,18 @@ function ForkFamilyTreeCanvas({ sessionId, getSideId, openSession, liveRunningId
     const edit = turn?.editHistory;
     const sides = sidesBySession.get(node.id)?.get(turn.turn);
     const blankOrigin = sideFocus?.turn === turn.turn && sessionId === node.id && !sides?.length;
-    if (!autoInfo && !edit && !sides?.length && !blankOrigin) return null;
+    if (!autoInfo && !edit && !sides?.length && !blankOrigin && !turn.interrupted) return null;
+    const compact = Number(Boolean(edit)) + Number(Boolean(sides?.length)) + Number(Boolean(autoInfo)) + Number(Boolean(turn.interrupted)) > 1;
     return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "dswb-fft-turn-badges", children: [
       blankOrigin && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dswb-fft-origin", children: "\u4FA7\u804A\u6765\u6E90" }),
+      turn.interrupted && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dswb-fft-interrupted", title: "\u672C\u8F6E\u5DF2\u88AB\u6253\u65AD", "aria-label": "\u5DF2\u6253\u65AD", children: compact ? "\u2161" : "\u5DF2\u6253\u65AD" }),
       renderSideLink(sides, turn),
       autoInfo && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
         "span",
         {
           className: "dswb-fft-goal-pill",
           title: autoInfo.title,
-          children: autoInfo.badge
+          children: compact ? "\xD7" + autoInfo.count : autoInfo.badge
         }
       ),
       edit && edit.totalVersions >= 2 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
@@ -9266,13 +9591,16 @@ function ForkFamilyTreeCanvas({ sessionId, getSideId, openSession, liveRunningId
         {
           type: "button",
           className: "dswb-fft-edit-pill",
+          "aria-haspopup": "dialog",
+          "aria-expanded": editPopover?.turn === turn && editPopover?.node === node,
           title: `\u67E5\u770B T${turn.turn} \u7684 ${edit.totalVersions} \u4E2A\u7F16\u8F91\u91CD\u53D1\u7248\u672C`,
           onDoubleClick: (ev) => ev.stopPropagation(),
           onClick: (ev) => openEditPopover(ev, node, turn),
           children: [
             "\u270E ",
-            edit.totalVersions,
-            "\u7248 \u25BE"
+            edit.versions.find((v) => v.isActive)?.index,
+            "/",
+            edit.totalVersions
           ]
         }
       )
@@ -9730,7 +10058,7 @@ function ForkFamilyTreeCanvas({ sessionId, getSideId, openSession, liveRunningId
                               "\u2013T",
                               item.seg.lastTurn
                             ] }),
-                            foldMeta.pills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dswb-fft-stack-badges", children: foldMeta.pills.slice(0, 3).map((p) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: `dswb-fft-stack-badge${p.isEdit ? " is-edit" : ""}`, title: p.label, children: p.text }, p.key)) }),
+                            foldMeta.pills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dswb-fft-stack-badges", children: (foldMeta.pills.length > 1 ? [{ key: "mixed", text: "+" + foldMeta.autoTurns, label: foldMeta.pills.map((p) => p.label).join("\u3001") }] : foldMeta.pills).map((p) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: `dswb-fft-stack-badge${p.isEdit ? " is-edit" : ""}`, title: p.label, children: p.text }, p.key)) }),
                             /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "dswb-fft-stack-count", children: [
                               item.seg.turns.length,
                               " \u8F6E",
@@ -9933,7 +10261,14 @@ function ForkFamilyTreeCanvas({ sessionId, getSideId, openSession, liveRunningId
         className: "dswb-fft-edit-pop",
         role: "dialog",
         "aria-label": `T${editPopover.turn.turn} \u7F16\u8F91\u5386\u53F2`,
-        style: { left: editPopover.x, top: editPopover.y },
+        ref: editPopoverRef,
+        onKeyDown: (ev) => {
+          if (ev.key !== "Escape") return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          setEditPopover(null);
+          editPopover.anchor.focus({ preventScroll: true });
+        },
         onClick: (ev) => ev.stopPropagation(),
         children: [
           /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dswb-fft-edit-pop-hdr", children: [
@@ -9950,7 +10285,8 @@ function ForkFamilyTreeCanvas({ sessionId, getSideId, openSession, liveRunningId
             "button",
             {
               type: "button",
-              className: `dswb-fft-edit-ver${v.isLatest ? " is-latest" : ""}`,
+              "aria-current": v.isActive ? "true" : void 0,
+              className: `dswb-fft-edit-ver${v.isActive ? " is-latest" : ""}`,
               onClick: () => switchEditVersion(editPopover.node, editPopover.turn.editHistory.branchPointId, v),
               children: [
                 /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "dswb-fft-edit-ver-main", children: [
@@ -9964,7 +10300,7 @@ function ForkFamilyTreeCanvas({ sessionId, getSideId, openSession, liveRunningId
                     v.forkCount
                   ] })
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dswb-fft-edit-ver-tag", children: v.isLatest ? "\u6700\u65B0 \xB7 \u4E3B\u5E72" : v.isActive ? "\u5F53\u524D\u67E5\u770B" : "\u5207\u6362" })
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dswb-fft-edit-ver-tag", children: v.isActive ? "\u5F53\u524D" : v.isLatest ? "\u5207\u6362\u5230\u6700\u65B0" : "\u5207\u6362" })
               ]
             },
             v.id
@@ -10074,6 +10410,13 @@ function installForkFamilyTreeIntegration(ctx, deps = {}) {
   }
   const Shell = createForkFamilyTreeShell(ctx, deps);
   ctx.effect(() => {
+    const invalidateEdits = ({ detail }) => {
+      if (warmCache?.memberIds.has(detail.sessionId)) warmCache = null;
+      for (const [key, entry] of warmFamilyLru) {
+        if (entry.memberIds.has(detail.sessionId)) warmFamilyLru.delete(key);
+      }
+    };
+    window.addEventListener(VERSION_CHANGE, invalidateEdits);
     const dispose = ctx.slots.inject(
       VIEW_SLOT_NAME,
       () => ctx.slots.register(
@@ -10089,6 +10432,8 @@ function installForkFamilyTreeIntegration(ctx, deps = {}) {
       )
     );
     return () => {
+      window.removeEventListener(VERSION_CHANGE, invalidateEdits);
+      warmFamilyLru.clear();
       try {
         dispose?.();
       } catch {
@@ -15499,22 +15844,17 @@ function applyPerfClient(ctx, options = {}) {
   return setup();
 }
 
-// src/sidechat/visibility.js
-var usage = /* @__PURE__ */ new Map();
-var listeners2 = /* @__PURE__ */ new Set();
-var getSideUsage = () => usage;
-function subscribeSideUsage(listener) {
-  listeners2.add(listener);
-  return () => listeners2.delete(listener);
-}
-function updateSideUsage(lineage) {
-  const next = /* @__PURE__ */ new Map();
-  for (const [id, info] of lineage) {
-    if (info?.origin === "side" && typeof info.empty === "boolean") next.set(id, !info.empty);
+// src/message-edit/targets.js
+function editsAt(segments, seq) {
+  if (!Number.isSafeInteger(seq) || !segments?.length) return;
+  let lo = 0, hi = segments.length;
+  while (lo < hi) {
+    const mid = lo + hi >>> 1;
+    if (segments[mid].start <= seq) lo = mid + 1;
+    else hi = mid;
   }
-  if (next.size === usage.size && [...next].every(([id, value]) => usage.get(id) === value)) return;
-  usage = next;
-  for (const listener of listeners2) listener();
+  const range = segments[lo - 1];
+  if (range && seq <= range.end) return range.edits;
 }
 
 // src/input-history/client.jsx
@@ -16356,7 +16696,7 @@ function useWorkbenchUpdater() {
     try {
       const data = await apiJson(UPDATER_ROUTES.STATUS, "GET");
       if (data && data.ok) {
-        const loadingClient = data.state === UPDATER_STATE.INSTALLED && !data.restartRequired && true && data.currentVersion !== "2.3.5";
+        const loadingClient = data.state === UPDATER_STATE.INSTALLED && !data.restartRequired && true && data.currentVersion !== "2.4.1";
         setStatus(loadingClient ? { ...data, state: UPDATER_STATE.INSTALLING } : data);
         setReqError(null);
         if (data.state === UPDATER_STATE.DOWNLOADING || data.state === UPDATER_STATE.INSTALLING || data.state === UPDATER_STATE.INSTALLED) {
@@ -16525,7 +16865,7 @@ function UpdaterTrigger({ updater }) {
     {
       type: "button",
       className: cls,
-      "data-client-version": true ? "2.3.5" : void 0,
+      "data-client-version": true ? "2.4.1" : void 0,
       disabled: state === UPDATER_STATE.CHECKING,
       "aria-expanded": open,
       title: "\u624B\u52A8\u4ECE GitHub Releases \u68C0\u67E5\u3001\u4E0B\u8F7D\u5E76\u5B89\u88C5\u66F4\u65B0",
@@ -20791,9 +21131,13 @@ var SIDEBAR_AUG_CSS = `
    \u4E0D\u5360\u4F4D\uFF1A\u9690\u85CF\u65F6\u6807\u9898\u62FF\u5168\u5BBD\uFF0C\u60AC\u505C\u65F6\u624D\u8BA9\u4F4D\u7ED9\u5FBD\u6807\u3002 */
 [role="treeitem"]>.dsm-kids-badge,[role="treeitem"]>.dsm-tag{display:none}
 [role="treeitem"]:hover>.dsm-kids-badge,[role="treeitem"]:hover>.dsm-tag,
-[role="treeitem"].dsm-row-active>.dsm-kids-badge,[role="treeitem"].dsm-row-active>.dsm-tag,
+[role="treeitem"].dsm-row-active>.dsm-tag,
+[role="treeitem"]>.dsm-kids-badge[data-mode="always"],
 [role="treeitem"].dsm-row-open>.dsm-kids-badge,
 [role="treeitem"]:focus-within>.dsm-kids-badge,[role="treeitem"]:focus-within>.dsm-tag{display:inline-flex}
+.dsm-kids-badge[data-mode]{margin-left:2px;padding:1px 4px;font-variant-numeric:tabular-nums;border-radius:5px;background:transparent;color:var(--dsw-alias-label-secondary)}
+[role="treeitem"]>.dsm-kids-badge[data-mode="off"]{display:none}
+@media (hover:none){[role="treeitem"]>.dsm-kids-badge[data-mode="hover"]{display:inline-flex}}
 @media (prefers-reduced-motion:reduce){.dsm-row-sub{transition:none}.dsm-row-flash{transition:none}}
 `;
 var DSM_KEY_MANUAL = "dsm-manual-unread-v1";
@@ -20936,7 +21280,7 @@ function dsmForkChildrenSigFor(parentId) {
   if (!pid) return "";
   const kids = [];
   for (const [id, info] of dsmLineage.entries()) {
-    if (!info || info.origin === "subagent" || info.origin === "side" && info.empty !== false || String(info.parentSession || "") !== pid) continue;
+    if (!info || info.origin === "subagent" || info.origin === "side" && (info.empty !== false || info.inactive) || String(info.parentSession || "") !== pid) continue;
     kids.push(id);
   }
   kids.sort();
@@ -22140,13 +22484,13 @@ function installSidebarStatusDots() {
     const css = selectors.join(",") + "{display:none!important}";
     if (overflowHideStyle.textContent !== css) overflowHideStyle.textContent = css;
   };
-  const setOverflowHidden = (btn, hidden) => {
+  const setOverflowHidden = (btn, hidden2) => {
     const key = (btn.getAttribute("data-row-key") || "").slice("overflow:".length);
     if (key) {
-      if (hidden) overflowHiddenKeys.add(key);
+      if (hidden2) overflowHiddenKeys.add(key);
       else overflowHiddenKeys.delete(key);
     }
-    if (hidden) {
+    if (hidden2) {
       if (!btn.hasAttribute(DSM_OVERFLOW_HIDDEN)) btn.setAttribute(DSM_OVERFLOW_HIDDEN, "");
     } else if (btn.hasAttribute(DSM_OVERFLOW_HIDDEN)) {
       btn.removeAttribute(DSM_OVERFLOW_HIDDEN);
@@ -22180,8 +22524,8 @@ function installSidebarStatusDots() {
   };
   const manualUnread = dsmLoadManual();
   const titleBaselines = /* @__PURE__ */ new WeakMap();
-  const setGroupHidden = (scope, hidden) => {
-    if (hidden) {
+  const setGroupHidden = (scope, hidden2) => {
+    if (hidden2) {
       if (!scope.hasAttribute(GROUP_UNIT_ATTR)) {
         scope.dataset.dsmPrevDisplay = scope.style.display || "";
         scope.setAttribute(GROUP_UNIT_ATTR, "");
@@ -22619,7 +22963,7 @@ function installSidebarStatusDots() {
         const open = dsmSubsOpen.has(id);
         row.classList.toggle("dsm-row-open", open);
         if (kids) {
-          const text = (open ? "\u25BE " : "\u25B8 ") + kids + " \u5B50\u4EE3\u7406";
+          const text = (open ? "\u25BE" : "\u25B8") + kids;
           let badge = existingKids;
           if (!badge) {
             badge = document.createElement("button");
@@ -22633,6 +22977,7 @@ function installSidebarStatusDots() {
             });
             row.appendChild(badge);
           }
+          if (badge.dataset.mode !== kidsMode) badge.dataset.mode = kidsMode;
           if (badge.dataset.dsmParentId !== id) badge.dataset.dsmParentId = id;
           if (badge.textContent !== text) badge.textContent = text;
           const label = (open ? "\u6536\u8D77" : "\u5C55\u5F00") + "\u8BE5\u4F1A\u8BDD\u7684 " + kids + " \u4E2A\u5B50\u4EE3\u7406";
@@ -22927,6 +23272,26 @@ function installSidebarStatusDots() {
     }
   }
   let raf = 0;
+  let kidsMode = localStorage.getItem("dswb-subagent-button") || "hover";
+  const changeMode = () => {
+    kidsMode = localStorage.getItem("dswb-subagent-button") || "hover";
+    if (kidsMode === "off") dsmSubsOpen.clear();
+    schedulePaint();
+  };
+  const changeVersion = ({ detail }) => {
+    for (const info of dsmLineage.values()) {
+      if (info.origin === "side" && info.parentSession === detail.sessionId && info.sourceCut) {
+        info.inactive = Boolean(editsAt(detail.inactive, info.sourceCut - 1));
+      }
+    }
+    updateSideUsage(dsmLineage);
+    dsmNotifyForkLineageWatchers();
+    dsmLoadTrashIds();
+  };
+  window.addEventListener("dswb:subagent-button", changeMode);
+  const forkFailed = ({ detail }) => dsmShowFloatingToast(detail, "err");
+  window.addEventListener("dswb:side-fork-failed", forkFailed);
+  window.addEventListener(VERSION_CHANGE, changeVersion);
   const schedulePaint = () => {
     if (raf) return;
     raf = requestAnimationFrame(() => {
@@ -23007,6 +23372,9 @@ function installSidebarStatusDots() {
       unsubDraftState();
     } catch (e) {
     }
+    window.removeEventListener("dswb:subagent-button", changeMode);
+    window.removeEventListener("dswb:side-fork-failed", forkFailed);
+    window.removeEventListener(VERSION_CHANGE, changeVersion);
     try {
       unsubDraftMode();
     } catch (e) {
@@ -23843,10 +24211,10 @@ function installSidebarSearch(sessions, post, onMatches) {
     else delete sessions.search;
   };
 }
-function createSearchClient(React22) {
-  const h3 = React22.createElement;
-  const { useCallback: useCallback12, useEffect: useEffect17, useMemo: useMemo7, useRef: useRef17, useState: useState16 } = React22;
-  const useLayoutEffect9 = React22.useLayoutEffect ?? useEffect17;
+function createSearchClient(React23) {
+  const h3 = React23.createElement;
+  const { useCallback: useCallback13, useEffect: useEffect18, useMemo: useMemo8, useRef: useRef18, useState: useState17 } = React23;
+  const useLayoutEffect10 = React23.useLayoutEffect ?? useEffect18;
   let navigation;
   const NS = "conversationSearch";
   const TAB_ID = "dsh-chat-search/tab";
@@ -23854,7 +24222,7 @@ function createSearchClient(React22) {
   const HIGHLIGHT = "dsh-chat-search";
   const SELECTED = "dsh-chat-search-selected";
   const PARAGRAPH_ANCHOR_CHARS = 80;
-  const BUILD = true ? "v2.3.5" : "dev";
+  const BUILD = true ? "v2.4.1" : "dev";
   function debugEnabled() {
     return globalThis.__dshChatSearchDebug === true;
   }
@@ -24053,6 +24421,8 @@ function createSearchClient(React22) {
     "file.edited": "\u6539\u52A8\u6587\u4EF6",
     "error.only": "\u62A5\u9519",
     "global.building": "\u6B63\u5728\u5EFA\u7ACB\u6838\u5FC3\u7D22\u5F15\uFF08\u6807\u9898 / \u8F93\u5165 / \u8F93\u51FA\uFF09\u2026",
+    "global.includeInactive": "\u5305\u542B\u672A\u9009\u4E2D\u7684\u7F16\u8F91\u7248\u672C",
+    "global.inactive": "\u672A\u9009\u4E2D\u7248\u672C",
     "global.includeDeleted": "\u5305\u542B\u5DF2\u5220\u9664\u4F1A\u8BDD",
     "global.deleted": "\u5DF2\u5220\u9664",
     "global.ready": "\u6838\u5FC3\u7D22\u5F15\u5DF2\u5C31\u7EEA \xB7 \u5171 {count} \u4E2A\u4F1A\u8BDD",
@@ -24248,6 +24618,8 @@ function createSearchClient(React22) {
     "file.edited": "Edited file",
     "error.only": "Error",
     "global.building": "Building core index (titles / inputs / outputs)\u2026",
+    "global.includeInactive": "Include inactive edits",
+    "global.inactive": "Inactive edit",
     "global.includeDeleted": "Include deleted sessions",
     "global.deleted": "Deleted",
     "global.ready": "Core index ready \xB7 {count} sessions",
@@ -25127,7 +25499,9 @@ function createSearchClient(React22) {
     if (normalized.length <= 90) return normalized;
     return normalized.slice(0, 89).trimEnd() + "\u2026";
   }
-  function searchConversation(order, nodes, query, filters, scope, mirrored) {
+  function searchConversation(order, nodes, query, filters, scope, mirrored, inactive, includeInactive, turnNumbers) {
+    const editOf = (node) => editsAt(inactive, messageSeq(node));
+    if (inactive?.length && !includeInactive) order = order.filter((key) => !editOf(nodes.get(key) ?? {}));
     if (scope === "none") return EMPTY_RESULTS;
     const parsed = parseSearchQuery(query);
     const local = (term) => !term.field || ["question", "paragraph", "file"].includes(term.field);
@@ -25211,7 +25585,7 @@ function createSearchClient(React22) {
       }
       const header2 = turnQuestions.get(turn2);
       if (group === null || group.turn !== turn2) {
-        group = { turn: turn2, question: header2?.text ?? "", questionWords: /* @__PURE__ */ new Set(), items: [] };
+        group = { turn: turn2, logicalTurn: turnNumbers?.[turn2], question: header2?.text ?? "", questionWords: /* @__PURE__ */ new Set(), items: [] };
         groups.push(group);
       }
       const fileWords = unit.files.map((name) => fieldMatchWords("file", name, active.clauses, unqualifiedFields));
@@ -25225,6 +25599,7 @@ function createSearchClient(React22) {
         seq: messageSeq(node),
         turn: turn2,
         role,
+        edits: editOf(node),
         index: base + unit.index,
         localIndex: unit.index,
         kind: unit.kind,
@@ -26213,7 +26588,7 @@ function createSearchClient(React22) {
     return payload.value;
   }
   function fetchGlobalSearch(query, scope, signal, filters, offset, pageSize, revision, fields, surface, order, refresh) {
-    const body = { action: "search", query, scope, surface, order, refresh, matchSources: true };
+    const body = { action: "search", query, scope, surface, order, refresh, matchSources: true, includeInactive: filters?.includeInactive === true };
     if (Array.isArray(fields)) body.fields = fields;
     if (filters !== void 0) body.filters = filters;
     if (typeof offset === "number" && Number.isFinite(offset) && offset >= 0) body.offset = Math.floor(offset);
@@ -26661,6 +27036,7 @@ function createSearchClient(React22) {
       beginOpening(sessionId, title, { ...jump, turn: jump.logicalTurn ?? jump.turn });
       requestJump(sessionId, { ...jump, side: true });
     }
+    if (jump?.kind !== "side-turn") return true;
     const sourceFailed = () => {
       if (signal.aborted) return;
       if (openingState.active) {
@@ -26791,15 +27167,15 @@ function createSearchClient(React22) {
   }
   function GlobalSearchIcon(props) {
     const size = typeof props.size === "number" ? props.size : 18;
-    const [active, setActive] = useState16(() => indexStore.active);
-    const [inSearch, setInSearch] = useState16(() => indexStore.searchMounts > 0);
-    useEffect17(() => {
+    const [active, setActive] = useState17(() => indexStore.active);
+    const [inSearch, setInSearch] = useState17(() => indexStore.searchMounts > 0);
+    useEffect18(() => {
       return subscribeIndexActivity((snap) => {
         setActive(snap.active);
         setInSearch(snap.searchMounts > 0);
       });
     }, []);
-    useEffect17(() => {
+    useEffect18(() => {
       if (inSearch) return void 0;
       let cancelled = false, timer = null, controller = null;
       const poll = () => {
@@ -26989,7 +27365,7 @@ function createSearchClient(React22) {
     return h3("span", { className: "dsh-csearch-title" }, h3(IconSearch, null), props.t("tab.title"));
   }
   function useSearchField(query, commit) {
-    const [draft, setDraft] = useState16(null);
+    const [draft, setDraft] = useState17(null);
     const composing = draft !== null;
     const field = {
       value: draft ?? query,
@@ -27016,20 +27392,49 @@ function createSearchClient(React22) {
     const running = useSession((snapshot) => snapshot.running);
     const hasMore = useSession((snapshot) => snapshot.hasMore);
     const loadingOlder = useSession((snapshot) => snapshot.loadingOlder);
-    const [query, setQuery] = useState16(() => storedQuery(sessionId));
-    const [filters, setFilters] = useState16(() => panelPositions.get(sessionId)?.filters || defaultFilters());
-    const [scope, setScope] = useState16(() => panelPositions.get(sessionId)?.scope || "all");
-    const [selection, setSelection] = useState16(() => panelPositions.get(sessionId)?.selection);
-    const [response, setResponse] = useState16(null);
-    const [error, setError] = useState16("");
-    const [autoLoad, setAutoLoad] = useState16(false);
-    const [loadingTarget, setLoadingTarget] = useState16("");
-    const inputRef = useRef17(null);
-    const bodyRef = useRef17(null);
-    const pagesRequested = useRef17(0);
-    const savedPosition = useRef17(panelPositions.get(sessionId));
-    const mirrored = useRef17(savedPosition.current?.mirrored ?? false);
-    const changedFilters = useRef17(Boolean(savedPosition.current?.filters));
+    const [query, setQuery] = useState17(() => storedQuery(sessionId));
+    const [includeInactive, setIncludeInactive] = useState17(false);
+    const [inactive, setInactive] = useState17(null);
+    const [turnNumbers, setTurnNumbers] = useState17(null);
+    useEffect18(() => {
+      const controller = new AbortController();
+      setInactive(null);
+      setResponse(null);
+      const update = ({ detail }) => {
+        if (detail.sessionId === sessionId) {
+          controller.abort();
+          setResponse(null);
+          setTurnNumbers(detail.turnNumbers);
+          setInactive(detail.inactive ?? []);
+        }
+      };
+      window.addEventListener?.(VERSION_CHANGE, update);
+      fetch(apiUrl("/dswb-msg-edit/state") + "?sessionId=" + encodeURIComponent(sessionId), { signal: controller.signal }).then((res) => res.json()).then((data) => {
+        if (controller.signal.aborted) return;
+        if (!data.ok) throw new Error(data.error || "\u65E0\u6CD5\u8BFB\u53D6\u7F16\u8F91\u7248\u672C");
+        setTurnNumbers(data.turnNumbers);
+        setInactive(data.inactive ?? []);
+      }).catch((err) => {
+        if (!controller.signal.aborted) setError(err.message);
+      });
+      return () => {
+        controller.abort();
+        window.removeEventListener?.(VERSION_CHANGE, update);
+      };
+    }, [sessionId]);
+    const [filters, setFilters] = useState17(() => panelPositions.get(sessionId)?.filters || defaultFilters());
+    const [scope, setScope] = useState17(() => panelPositions.get(sessionId)?.scope || "all");
+    const [selection, setSelection] = useState17(() => panelPositions.get(sessionId)?.selection);
+    const [response, setResponse] = useState17(null);
+    const [error, setError] = useState17("");
+    const [autoLoad, setAutoLoad] = useState17(false);
+    const [loadingTarget, setLoadingTarget] = useState17("");
+    const inputRef = useRef18(null);
+    const bodyRef = useRef18(null);
+    const pagesRequested = useRef18(0);
+    const savedPosition = useRef18(panelPositions.get(sessionId));
+    const mirrored = useRef18(savedPosition.current?.mirrored ?? false);
+    const changedFilters = useRef18(Boolean(savedPosition.current?.filters));
     const { field, composing } = useSearchField(query, (next) => {
       mirrored.current = false;
       setSelection(null);
@@ -27038,10 +27443,10 @@ function createSearchClient(React22) {
       setQuery(next);
       storeQuery(sessionId, next);
     });
-    const searchKey = JSON.stringify([sessionId, query.trim(), scope, filters]);
+    const searchKey = JSON.stringify([sessionId, query.trim(), scope, filters, includeInactive]);
     const current2 = !composing && response?.key === searchKey;
     const results2 = current2 ? response.value : EMPTY_RESULTS;
-    useEffect17(() => {
+    useEffect18(() => {
       const focusNow = () => {
         const input = inputRef.current;
         if (input === null) return;
@@ -27060,11 +27465,11 @@ function createSearchClient(React22) {
         else if (target === null) focusVisible();
       });
     }, [sessionId]);
-    useEffect17(() => {
+    useEffect18(() => {
       markPanelOpen(sessionId);
     }, [sessionId]);
-    useEffect17(() => {
-      const apply10 = (request2) => {
+    useEffect18(() => {
+      const apply11 = (request2) => {
         if (request2 === void 0) return;
         mirrored.current = true;
         setQuery(request2.query);
@@ -27073,18 +27478,18 @@ function createSearchClient(React22) {
         if (request2.filters !== null && request2.filters !== void 0) setFilters(request2.filters);
         setSelection(request2.target);
       };
-      apply10(takePanelSearch(sessionId));
+      apply11(takePanelSearch(sessionId));
       return onPanelSearchRequest((target) => {
-        if (target === sessionId) apply10(takePanelSearch(sessionId));
+        if (target === sessionId) apply11(takePanelSearch(sessionId));
       });
     }, [sessionId]);
-    const lastQuery = useRef17(query);
-    useEffect17(() => {
+    const lastQuery = useRef18(query);
+    useEffect18(() => {
       if (lastQuery.current === query) return;
       lastQuery.current = query;
       if (!mirrored.current) clearHighlight();
     }, [query]);
-    useEffect17(() => {
+    useEffect18(() => {
       const controller = new AbortController();
       let cancelled = false;
       fetchFilters(controller.signal).then(
@@ -27099,8 +27504,8 @@ function createSearchClient(React22) {
         controller.abort();
       };
     }, []);
-    const filterSaveTimer = useRef17(null);
-    const applyFilters = useCallback12((next) => {
+    const filterSaveTimer = useRef18(null);
+    const applyFilters = useCallback13((next) => {
       changedFilters.current = true;
       const normalized = normalizeFilters(next);
       setFilters((current3) => sameFilters(current3, normalized) ? current3 : normalized);
@@ -27110,15 +27515,15 @@ function createSearchClient(React22) {
         saveFilters(normalized);
       }, 400);
     }, []);
-    useEffect17(
+    useEffect18(
       () => () => {
         if (filterSaveTimer.current !== null) clearTimeout(filterSaveTimer.current);
       },
       []
     );
-    const queuedSearch = useRef17(null);
-    useEffect17(() => {
-      if (composing) return void 0;
+    const queuedSearch = useRef18(null);
+    useEffect18(() => {
+      if (composing || !inactive) return void 0;
       const trimmed = query.trim();
       if (trimmed === "") {
         setResponse(null);
@@ -27129,7 +27534,7 @@ function createSearchClient(React22) {
         clearTimeout(timer);
         queuedSearch.current = null;
         try {
-          const results3 = searchConversation(order, nodeStore, trimmed, filters, scope, mirrored.current);
+          const results3 = searchConversation(order, nodeStore, trimmed, filters, scope, mirrored.current, inactive, includeInactive, turnNumbers);
           setResponse({ key: searchKey, value: results3 });
           setError("");
           if (inputRef.current?.getClientRects().length && !mirrored.current && !pendingJumps.has(sessionId)) {
@@ -27150,8 +27555,8 @@ function createSearchClient(React22) {
         clearTimeout(timer);
         queuedSearch.current = null;
       };
-    }, [query, order, nodeStore, running, filters, scope, composing, searchKey]);
-    useEffect17(() => {
+    }, [query, order, nodeStore, running, filters, scope, composing, searchKey, inactive, includeInactive, turnNumbers]);
+    useEffect18(() => {
       if (!autoLoad) return void 0;
       if (!hasMore) {
         setAutoLoad(false);
@@ -27172,7 +27577,7 @@ function createSearchClient(React22) {
       }, LOAD_PAGE_DELAY_MS);
       return () => clearTimeout(timer);
     }, [autoLoad, hasMore, loadingOlder, requestOlder, t]);
-    const onClear = useCallback12(() => {
+    const onClear = useCallback13(() => {
       mirrored.current = false;
       setSelection(null);
       setLoadingTarget("");
@@ -27182,15 +27587,23 @@ function createSearchClient(React22) {
       const input = inputRef.current;
       if (input !== null) input.focus();
     }, [sessionId]);
-    const items = useMemo7(() => results2.groups.flatMap((group) => group.items), [results2]);
+    const items = useMemo8(() => results2.groups.flatMap((group) => group.items), [results2]);
     const picked = selection?.id ? items.find((item) => item.id === selection.id) : items.find((item) => selection && item.turn === selection.turn && item.role === (selection.kind === "question" ? "user" : "assistant") && (item.seq === selection.seq || anchorMatches(item.anchor, selection.anchor)) && (selection.index == null || item.index === selection.index));
-    useLayoutEffect9(() => {
+    useLayoutEffect10(() => {
       if (query) panelPositions.set(sessionId, { selection, scope, filters, mirrored: mirrored.current });
       else panelPositions.delete(sessionId);
       if (picked) bodyRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
     }, [sessionId, selection, picked, scope, filters, query]);
-    const onPick = (item) => {
+    const onPick = async (item) => {
       if (!item) return;
+      if (item.edits) {
+        try {
+          if (!await switchEdits(sessionId, item.edits, true)) return;
+        } catch (failure) {
+          setError(failure.message);
+          return;
+        }
+      }
       setSelection(item);
       setLoadingTarget(item.id);
       setError("");
@@ -27267,7 +27680,7 @@ function createSearchClient(React22) {
             h3(
               "div",
               { className: "dsh-csearch-group-head" },
-              h3("span", { className: "dsh-csearch-turn" }, t("group.turn", { turn: group.turn })),
+              h3("span", { className: "dsh-csearch-turn" }, t("group.turn", { turn: group.logicalTurn ?? group.turn })),
               h3(
                 "span",
                 { className: "dsh-csearch-question", title: group.question },
@@ -27291,6 +27704,7 @@ function createSearchClient(React22) {
                   "span",
                   { className: "dsh-csearch-meta" },
                   h3("span", null, t("role." + item.role)),
+                  item.edits && h3("span", null, t("global.inactive") + " " + item.edits.at(-1).index),
                   h3("span", null, item.kind === "file" ? t("file.only") : t("para.index", { index: item.index })),
                   typeof item.hits === "number" && item.hits > 1 ? h3("span", { className: "dsh-csearch-hits" }, t("global.paragraph.hits", { count: item.hits })) : null,
                   loadingTarget === item.id ? spinner("sm") : current3 ? null : h3("span", { className: "dsh-csearch-go", "aria-hidden": "true" }, h3(IconJump, null))
@@ -27367,6 +27781,12 @@ function createSearchClient(React22) {
           return h3(
             "div",
             { className: "dsh-csearch-scopes", role: "group", "aria-label": t("panel.scope.label") },
+            inactive?.length > 0 && h3(
+              "label",
+              { className: "dsh-csearch-scope-check" },
+              h3("input", { type: "checkbox", checked: includeInactive, onChange: (e) => setIncludeInactive(e.target.checked) }),
+              t("global.includeInactive")
+            ),
             PANEL_SCOPE_FIELDS.map((item) => {
               const checked = activeSet.has(item.id);
               return h3(
@@ -27461,71 +27881,73 @@ function createSearchClient(React22) {
     const useSessions = props.useSessions;
     const openTarget = props.openTarget;
     const sessionIndex = useSessions((snapshot) => snapshot.byId);
-    const [query, setQuery] = useState16(() => globalMemory.query);
-    const parsedInput = useMemo7(() => parseSearchQuery(query), [query]);
-    const [scopeFields, setScopeFields] = useState16(() => Array.isArray(globalMemory.fields) ? globalMemory.fields.slice() : DEFAULT_GLOBAL_FIELD_IDS.slice());
-    const [surface, setSurface] = useState16(globalMemory.surface);
-    const [supportsSurfaces, setSupportsSurfaces] = useState16(true);
-    const [order, setOrder] = useState16(globalMemory.order);
-    const scope = useMemo7(() => scopeFromFields(scopeFields), [scopeFields]);
-    const [syntaxOpen, setSyntaxOpen] = useState16(() => globalMemory.syntaxOpen ?? false);
-    const [storageStats, setStorageStats] = useState16(null);
-    const [storageLoading, setStorageLoading] = useState16(false);
-    const [storageOpen, setStorageOpen] = useState16(() => globalMemory.storageOpen ?? false);
-    const [indexOpen, setIndexOpen] = useState16(() => globalMemory.indexOpen ?? false);
-    const [filtersOpen, setFiltersOpen] = useState16(() => globalMemory.filtersOpen ?? false);
-    const [offset, setOffset] = useState16(() => typeof globalMemory.offset === "number" && globalMemory.offset > 0 ? globalMemory.offset : 0);
-    const [response, setResponse] = useState16(() => globalMemory.response);
-    const [request2, setRequest] = useState16(null);
-    const [expanded, setExpanded] = useState16(() => globalMemory.expanded ?? defaultOpen(response?.value ?? null));
-    const [picked, setPicked] = useState16(() => globalMemory.picked);
-    const resume = useRef17(globalMemory.position);
-    const pageRef = useRef17(null);
-    const [recent, setRecent] = useState16(() => recentQueries.slice());
-    const [filters, setFilters] = useState16(() => globalMemory.filters ?? defaultFilters());
-    const [tick, setTick] = useState16(0);
-    const [indexAttempt, setIndexAttempt] = useState16(0);
-    const [indexError, setIndexError] = useState16("");
-    const [indexStatus, setIndexStatus] = useState16(null);
-    const [capInput, setCapInput] = useState16("");
-    const [capNotice, setCapNotice] = useState16("");
-    const [capError, setCapError] = useState16("");
-    const [savingCap, setSavingCap] = useState16(false);
-    const [savingOption, setSavingOption] = useState16(null);
-    const [toolsEnabled, setToolsEnabled] = useState16(false);
-    const [outputsEnabled, setOutputsEnabled] = useState16(false);
-    const [stages, setStages] = useState16(null);
-    const [startingUpdate, setStartingUpdate] = useState16(false);
+    const [query, setQuery] = useState17(() => globalMemory.query);
+    const parsedInput = useMemo8(() => parseSearchQuery(query), [query]);
+    const [scopeFields, setScopeFields] = useState17(() => Array.isArray(globalMemory.fields) ? globalMemory.fields.slice() : DEFAULT_GLOBAL_FIELD_IDS.slice());
+    const [surface, setSurface] = useState17(globalMemory.surface);
+    const [supportsSurfaces, setSupportsSurfaces] = useState17(true);
+    const [order, setOrder] = useState17(globalMemory.order);
+    const scope = useMemo8(() => scopeFromFields(scopeFields), [scopeFields]);
+    const [syntaxOpen, setSyntaxOpen] = useState17(() => globalMemory.syntaxOpen ?? false);
+    const [storageStats, setStorageStats] = useState17(null);
+    const [storageLoading, setStorageLoading] = useState17(false);
+    const [storageOpen, setStorageOpen] = useState17(() => globalMemory.storageOpen ?? false);
+    const [indexOpen, setIndexOpen] = useState17(() => globalMemory.indexOpen ?? false);
+    const [filtersOpen, setFiltersOpen] = useState17(() => globalMemory.filtersOpen ?? false);
+    const [offset, setOffset] = useState17(() => typeof globalMemory.offset === "number" && globalMemory.offset > 0 ? globalMemory.offset : 0);
+    const [response, setResponse] = useState17(() => globalMemory.response);
+    const [request2, setRequest] = useState17(null);
+    const [expanded, setExpanded] = useState17(() => globalMemory.expanded ?? defaultOpen(response?.value ?? null));
+    const [picked, setPicked] = useState17(() => globalMemory.picked);
+    const resume = useRef18(globalMemory.position);
+    const pageRef = useRef18(null);
+    const [recent, setRecent] = useState17(() => recentQueries.slice());
+    const [filters, setFilters] = useState17(() => globalMemory.filters ?? defaultFilters());
+    const [tick, setTick] = useState17(0);
+    const [indexAttempt, setIndexAttempt] = useState17(0);
+    const [indexError, setIndexError] = useState17("");
+    const [indexStatus, setIndexStatus] = useState17(null);
+    const [capInput, setCapInput] = useState17("");
+    const [capNotice, setCapNotice] = useState17("");
+    const [capError, setCapError] = useState17("");
+    const [savingCap, setSavingCap] = useState17(false);
+    const [savingOption, setSavingOption] = useState17(null);
+    const [toolsEnabled, setToolsEnabled] = useState17(false);
+    const [outputsEnabled, setOutputsEnabled] = useState17(false);
+    const [stages, setStages] = useState17(null);
+    const [startingUpdate, setStartingUpdate] = useState17(false);
     const indexBusy = savingCap || savingOption !== null || startingUpdate;
-    const [pollSeq, setPollSeq] = useState16(0);
-    const capDirtyRef = useRef17(false);
-    const actionAbortRef = useRef17(null);
-    const storageAbortRef = useRef17(null);
-    const outputToggleRef = useRef17(null);
-    const noticeTimerRef = useRef17(null);
-    const capInputId = useMemo7(() => "dsh-search-capacity-" + ++capacityInputSequence, []);
-    const [includeDeleted, setIncludeDeleted] = useState16(() => globalMemory.includeDeleted ?? false);
-    const [revisionUpdated, setRevisionUpdated] = useState16(false);
-    const [pageRestarted, setPageRestarted] = useState16(false);
-    const revealPage = useRef17(false);
-    const [build, setBuild] = useState16(null);
-    const [indexBuilt, setIndexBuilt] = useState16(null);
+    const [pollSeq, setPollSeq] = useState17(0);
+    const capDirtyRef = useRef18(false);
+    const actionAbortRef = useRef18(null);
+    const storageAbortRef = useRef18(null);
+    const outputToggleRef = useRef18(null);
+    const noticeTimerRef = useRef18(null);
+    const capInputId = useMemo8(() => "dsh-search-capacity-" + ++capacityInputSequence, []);
+    const [includeInactive, setIncludeInactive] = useState17(() => globalMemory.includeInactive === true);
+    const [versionError, setVersionError] = useState17("");
+    const [includeDeleted, setIncludeDeleted] = useState17(() => globalMemory.includeDeleted ?? false);
+    const [revisionUpdated, setRevisionUpdated] = useState17(false);
+    const [pageRestarted, setPageRestarted] = useState17(false);
+    const revealPage = useRef18(false);
+    const [build, setBuild] = useState17(null);
+    const [indexBuilt, setIndexBuilt] = useState17(null);
     const coreActive = Boolean(stages?.core?.active === true || build?.active === true && (!stages || build.stage === "core"));
     const refreshing = !indexBuilt && (startingUpdate || coreActive);
-    const [readyNotice, setReadyNotice] = useState16(false);
-    const [pendingRow, setPendingRow] = useState16("");
-    useEffect17(() => onOpeningChange((snapshot) => {
+    const [readyNotice, setReadyNotice] = useState17(false);
+    const [pendingRow, setPendingRow] = useState17("");
+    useEffect18(() => onOpeningChange((snapshot) => {
       if (!snapshot.active) setPendingRow("");
     }), []);
-    const abortRef = useRef17(null);
-    const requestSeqRef = useRef17(0);
-    const pageRevisionRef = useRef17(response?.value?.revision ?? null);
-    const inputRef = useRef17(null);
-    const bodyRef = useRef17(null);
-    const lastQuery = useRef17(query);
-    const searchDue = useRef17(0);
-    const savedFilters = useRef17(Boolean(globalMemory.filters));
-    const focusFirstResult = useRef17(null);
+    const abortRef = useRef18(null);
+    const requestSeqRef = useRef18(0);
+    const pageRevisionRef = useRef18(response?.value?.revision ?? null);
+    const inputRef = useRef18(null);
+    const bodyRef = useRef18(null);
+    const lastQuery = useRef18(query);
+    const searchDue = useRef18(0);
+    const savedFilters = useRef18(Boolean(globalMemory.filters));
+    const focusFirstResult = useRef18(null);
     const { field, composing } = useSearchField(query, (next, source) => {
       setQuery(next);
       globalMemory.query = next;
@@ -27539,21 +27961,21 @@ function createSearchClient(React22) {
     const usesOutput = (term) => term.field === "output" || !term.field && outputSelected;
     const searchesOutput = parsedInput.clauses.some((clause) => clause.positives.some(usesOutput) || clause.negatives.some(usesOutput));
     const waitingForOutput = searchesOutput && savingOption?.output === true;
-    const searchKey = !trimmed || !scopeFields.length ? null : JSON.stringify([trimmed, scopeFields, filters, includeDeleted, offset, surface, order, searchesOutput && outputsEnabled]);
+    const searchKey = !trimmed || !scopeFields.length ? null : JSON.stringify([trimmed, scopeFields, filters, includeDeleted, includeInactive, offset, surface, order, searchesOutput && outputsEnabled]);
     const result = !composing && !waitingForOutput && response?.key === searchKey ? response.value : null;
     const error = !waitingForOutput && request2?.key === searchKey ? request2.error : "";
     const status = composing ? "composing" : !searchKey ? "idle" : waitingForOutput ? "loading" : error ? "error" : request2?.key === searchKey ? "loading" : result ? "ready" : "pending";
-    useLayoutEffect9(() => {
+    useLayoutEffect10(() => {
       Object.assign(globalMemory, { expanded, syntaxOpen, storageOpen, filters, includeDeleted, indexOpen, filtersOpen });
     }, [expanded, syntaxOpen, storageOpen, filters, includeDeleted, indexOpen, filtersOpen]);
-    useLayoutEffect9(() => {
+    useLayoutEffect10(() => {
       const body2 = bodyRef.current;
       const page = pageRef.current;
       return () => {
         if (body2 && page) globalMemory.position = { body: body2.scrollTop, page: page.scrollTop };
       };
     }, []);
-    const applyIndexStatus = useCallback12((st, syncCap) => {
+    const applyIndexStatus = useCallback13((st, syncCap) => {
       setIndexStatus(st);
       const next = st && st.progress !== void 0 ? st.progress : null;
       setBuild(next);
@@ -27576,7 +27998,7 @@ function createSearchClient(React22) {
       setCapError(built && !isIndexFull(st) ? readIndexError(st?.error) : "");
       return { next, built, full: isIndexFull(st) };
     }, []);
-    useEffect17(() => {
+    useEffect18(() => {
       trackSearchMount(1);
       return () => {
         trackSearchMount(-1);
@@ -27585,7 +28007,7 @@ function createSearchClient(React22) {
         if (noticeTimerRef.current !== null) clearTimeout(noticeTimerRef.current);
       };
     }, []);
-    useEffect17(() => {
+    useEffect18(() => {
       let cancelled = false;
       const controller = new AbortController();
       setIndexError("");
@@ -27630,12 +28052,12 @@ function createSearchClient(React22) {
         controller.abort();
       };
     }, [indexAttempt, applyIndexStatus]);
-    useEffect17(() => {
+    useEffect18(() => {
       if (lastQuery.current === query) return;
       lastQuery.current = query;
       clearHighlight();
     }, [query]);
-    useEffect17(() => {
+    useEffect18(() => {
       if (pollSeq === 0) return void 0;
       let cancelled = false, timer = null;
       const controller = new AbortController();
@@ -27744,8 +28166,8 @@ function createSearchClient(React22) {
         }
       );
     }
-    const builtBefore = useRef17(null);
-    useEffect17(() => {
+    const builtBefore = useRef18(null);
+    useEffect18(() => {
       const previous2 = builtBefore.current;
       builtBefore.current = indexBuilt;
       if (startingUpdate || indexStatus?.error || indexStatus?.unreadable > 0 || result?.coverage?.unreadable > 0) {
@@ -27754,12 +28176,12 @@ function createSearchClient(React22) {
         setReadyNotice(true);
       }
     }, [indexBuilt, startingUpdate, indexStatus, result?.coverage?.unreadable]);
-    useEffect17(() => {
+    useEffect18(() => {
       if (!readyNotice) return void 0;
       const timer = setTimeout(() => setReadyNotice(false), 4e3);
       return () => clearTimeout(timer);
     }, [readyNotice]);
-    const refreshStorageStats = useCallback12((externalSignal) => {
+    const refreshStorageStats = useCallback13((externalSignal) => {
       let signal = externalSignal;
       if (!signal) {
         if (storageAbortRef.current) storageAbortRef.current.abort();
@@ -27780,17 +28202,28 @@ function createSearchClient(React22) {
         }
       );
     }, []);
-    useEffect17(() => {
+    useEffect18(() => {
       const controller = new AbortController();
       refreshStorageStats(controller.signal);
       return () => controller.abort();
     }, [indexAttempt, refreshStorageStats]);
-    const activityKey = useMemo7(() => JSON.stringify(Object.entries(sessionIndex ?? {}).map(
+    const activityKey = useMemo8(() => JSON.stringify(Object.entries(sessionIndex ?? {}).map(
       ([id, row]) => [id, row?.updatedAt, row?.running, row?.title]
     )), [sessionIndex]);
-    const lastActivity = useRef17(activityKey);
-    const needsRefresh = useRef17(false);
-    useEffect17(() => {
+    const lastActivity = useRef18(activityKey);
+    const needsRefresh = useRef18(globalMemory.editsChanged === true);
+    useEffect18(() => {
+      const changed = () => {
+        needsRefresh.current = true;
+        globalMemory.editsChanged = true;
+        globalMemory.response = null;
+        setOffset(0);
+        setTick((n) => n + 1);
+      };
+      window.addEventListener?.(VERSION_CHANGE, changed);
+      return () => window.removeEventListener?.(VERSION_CHANGE, changed);
+    }, []);
+    useEffect18(() => {
       if (activityKey === lastActivity.current) return void 0;
       const timer = setTimeout(() => {
         lastActivity.current = activityKey;
@@ -27799,7 +28232,7 @@ function createSearchClient(React22) {
       }, 700);
       return () => clearTimeout(timer);
     }, [activityKey, offset, query]);
-    useEffect17(() => {
+    useEffect18(() => {
       if (composing || refreshing || indexError || waitingForOutput) return void 0;
       if (abortRef.current !== null) {
         abortRef.current.abort();
@@ -27823,10 +28256,13 @@ function createSearchClient(React22) {
         if (controller.signal.aborted || reqId !== requestSeqRef.current) return;
         setRequest({ key: searchKey, error: "" });
         const last = globalMemory.response?.value;
-        fetchGlobalSearch(trimmed, scope, controller.signal, { ...filters, includeDeleted }, offset, DEFAULT_PAGE_SIZE, pageRevisionRef.current, scopeFields, surface, order, needsRefresh.current).then(
+        fetchGlobalSearch(trimmed, scope, controller.signal, { ...filters, includeDeleted, includeInactive }, offset, DEFAULT_PAGE_SIZE, pageRevisionRef.current, scopeFields, surface, order, needsRefresh.current).then(
           (value) => {
             if (controller.signal.aborted || reqId !== requestSeqRef.current) return;
-            if (offset === 0) needsRefresh.current = false;
+            if (offset === 0) {
+              needsRefresh.current = false;
+              globalMemory.editsChanged = false;
+            }
             const reordered = (offset > 0 || revealPage.current) && last?.pageOrder && last.pageOrder !== value.pageOrder;
             if (offset > 0 && (reordered || value.sessions?.length === 0)) {
               resetPage();
@@ -27870,14 +28306,14 @@ function createSearchClient(React22) {
         controller.abort();
       };
     }, [query, scope, scopeFields, tick, filters, offset, refreshing, indexError, includeDeleted, surface, order, waitingForOutput, composing, searchKey]);
-    const resultWords = useMemo7(() => {
+    const resultWords = useMemo8(() => {
       if (result !== null && Array.isArray(result.highlightWords) && result.highlightWords.length > 0) {
         return result.highlightWords;
       }
       const source = result !== null && typeof result.query === "string" ? result.query : query;
       return extractHighlightWords(source);
     }, [result]);
-    const resetPage = useCallback12(() => {
+    const resetPage = useCallback13(() => {
       searchDue.current = 0;
       focusFirstResult.current = null;
       revealPage.current = false;
@@ -27891,7 +28327,7 @@ function createSearchClient(React22) {
       setRevisionUpdated(false);
       setPageRestarted(false);
     }, []);
-    const applyScopeFields = useCallback12(
+    const applyScopeFields = useCallback13(
       (nextFields) => {
         const ordered = ALL_GLOBAL_FIELD_IDS.filter((id) => nextFields.includes(id));
         setScopeFields(ordered);
@@ -27901,17 +28337,17 @@ function createSearchClient(React22) {
       },
       [resetPage]
     );
-    const toggleScopeField = useCallback12(
+    const toggleScopeField = useCallback13(
       (id) => {
         const next = scopeFields.includes(id) ? scopeFields.filter((item) => item !== id) : [...scopeFields, id];
         applyScopeFields(next);
       },
       [scopeFields, applyScopeFields]
     );
-    const selectAllScopes = useCallback12(() => {
+    const selectAllScopes = useCallback13(() => {
       applyScopeFields(ALL_GLOBAL_FIELD_IDS);
     }, [applyScopeFields]);
-    const invertScopes = useCallback12(() => {
+    const invertScopes = useCallback13(() => {
       const inverted = ALL_GLOBAL_FIELD_IDS.filter((id) => !scopeFields.includes(id));
       applyScopeFields(inverted);
     }, [scopeFields, applyScopeFields]);
@@ -27931,7 +28367,7 @@ function createSearchClient(React22) {
         }
       }, label);
     }
-    const insertSyntaxExample = useCallback12(
+    const insertSyntaxExample = useCallback13(
       (snippet) => {
         const field2 = inputRef.current;
         const start = field2?.selectionStart ?? query.length;
@@ -27951,7 +28387,7 @@ function createSearchClient(React22) {
       },
       [query, resetPage]
     );
-    const submit = useCallback12(() => {
+    const submit = useCallback13(() => {
       if (composing || status === "loading") return;
       if (query.trim() === "") {
         const input = inputRef.current;
@@ -27961,10 +28397,10 @@ function createSearchClient(React22) {
       searchDue.current = 0;
       setTick((value) => value + 1);
     }, [query, composing, status]);
-    const filtersRef = useRef17(filters);
+    const filtersRef = useRef18(filters);
     filtersRef.current = filters;
-    const filterSaveTimer = useRef17(null);
-    const applyFilters = useCallback12(
+    const filterSaveTimer = useRef18(null);
+    const applyFilters = useCallback13(
       (next) => {
         savedFilters.current = true;
         const normalized = normalizeFilters(next);
@@ -27981,13 +28417,13 @@ function createSearchClient(React22) {
       },
       [resetPage, includeDeleted]
     );
-    useEffect17(
+    useEffect18(
       () => () => {
         if (filterSaveTimer.current !== null) clearTimeout(filterSaveTimer.current);
       },
       []
     );
-    const pickRecent = useCallback12(
+    const pickRecent = useCallback13(
       (value) => {
         setQuery(value);
         globalMemory.query = value;
@@ -27995,7 +28431,7 @@ function createSearchClient(React22) {
       },
       [resetPage]
     );
-    const expandAll = useCallback12(() => {
+    const expandAll = useCallback13(() => {
       const sessions2 = result !== null && Array.isArray(result.sessions) ? result.sessions : [];
       const next = /* @__PURE__ */ new Set();
       for (const session of sessions2) {
@@ -28004,10 +28440,10 @@ function createSearchClient(React22) {
       }
       setExpanded(next);
     }, [result]);
-    const collapseAll = useCallback12(() => {
+    const collapseAll = useCallback13(() => {
       setExpanded(/* @__PURE__ */ new Set());
     }, []);
-    const onListKeyDown = useCallback12((event) => {
+    const onListKeyDown = useCallback13((event) => {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (moveRowFocus(event.currentTarget, event.key === "ArrowDown" ? 1 : -1)) event.preventDefault();
         return;
@@ -28024,7 +28460,7 @@ function createSearchClient(React22) {
         }
       }
     }, []);
-    const focusSearchInput = useCallback12(() => {
+    const focusSearchInput = useCallback13(() => {
       const focusNow = () => {
         const input = inputRef.current;
         if (input !== null && typeof input.focus === "function") input.focus();
@@ -28035,8 +28471,8 @@ function createSearchClient(React22) {
       }
     }, []);
     const indexReadyForInput = !(indexBuilt === null && build === null) && (indexBuilt === true || !refreshing && status !== "loading");
-    const focused = useRef17(false);
-    useLayoutEffect9(() => {
+    const focused = useRef18(false);
+    useLayoutEffect10(() => {
       if (!indexReadyForInput || focused.current) return;
       const position = resume.current;
       if (position && bodyRef.current && result) {
@@ -28052,13 +28488,13 @@ function createSearchClient(React22) {
       } else focusSearchInput();
       focused.current = true;
     }, [indexReadyForInput, focusSearchInput, result]);
-    useEffect17(() => {
+    useEffect18(() => {
       globalFocusListeners.add(focusSearchInput);
       return () => {
         globalFocusListeners.delete(focusSearchInput);
       };
     }, [focusSearchInput]);
-    useEffect17(() => {
+    useEffect18(() => {
       const controller = new AbortController();
       let cancelled = false;
       fetchRecent(controller.signal).then(
@@ -28076,7 +28512,7 @@ function createSearchClient(React22) {
         controller.abort();
       };
     }, []);
-    useEffect17(() => {
+    useEffect18(() => {
       if (savedFilters.current) return;
       const controller = new AbortController();
       let cancelled = false;
@@ -28095,14 +28531,14 @@ function createSearchClient(React22) {
         controller.abort();
       };
     }, []);
-    useLayoutEffect9(() => {
+    useLayoutEffect10(() => {
       if (!focusFirstResult.current || status === "pending" || status === "loading") return;
       if (status === "ready" && focusFirstResult.current === searchKey && document.activeElement === inputRef.current) {
         moveRowFocus(bodyRef.current, "first");
       }
       focusFirstResult.current = null;
     }, [status, searchKey]);
-    const onKeyDown = useCallback12(
+    const onKeyDown = useCallback13(
       (event) => {
         if (composing || event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return;
         if (event.key === "Enter") {
@@ -28130,7 +28566,7 @@ function createSearchClient(React22) {
       },
       [query, submit, resetPage, composing, status, searchKey, result]
     );
-    const toggle = useCallback12((key) => {
+    const toggle = useCallback13((key) => {
       setExpanded((current2) => {
         const next = new Set(current2);
         if (next.has(key)) next.delete(key);
@@ -28138,7 +28574,7 @@ function createSearchClient(React22) {
         return next;
       });
     }, []);
-    const titleOf = useCallback12(
+    const titleOf = useCallback13(
       (session) => {
         const known = sessionIndex === null || sessionIndex === void 0 ? void 0 : sessionIndex[session.id];
         if (known !== void 0 && known !== null && typeof known.title === "string" && known.title !== "") return known.title;
@@ -28148,21 +28584,34 @@ function createSearchClient(React22) {
       },
       [sessionIndex, t]
     );
-    const markOpened = useCallback12((key) => {
+    const markOpened = useCallback13((key) => {
       globalMemory.picked = key;
       setPicked(key);
       setPendingRow(key);
     }, []);
-    const openSession = useCallback12(
-      (session) => {
+    const prepareTarget = async (session, row) => {
+      setVersionError("");
+      try {
+        if (session.sourceEdits && !await switchEdits(session.parentSession, session.sourceEdits, true)) return false;
+        if (row?.edits && !await switchEdits(session.id, row.edits, true)) return false;
+        return true;
+      } catch (failure) {
+        setVersionError(failure.message);
+        return false;
+      }
+    };
+    const openSession = useCallback13(
+      async (session) => {
+        if (session.sourceEdits && !await prepareTarget(session)) return;
         markOpened("s:" + session.id);
         openTarget(session.id, null, titleOf(session), session);
       },
       [openTarget, titleOf]
     );
     const jumpQuery = result === null || typeof result.query !== "string" ? "" : result.query;
-    const openQuestion = useCallback12(
-      (session, question) => {
+    const openQuestion = useCallback13(
+      async (session, question) => {
+        if ((session.sourceEdits || question.edits) && !await prepareTarget(session, question)) return;
         markOpened("q:" + session.id + ":" + question.seq);
         openTarget(
           session.id,
@@ -28184,8 +28633,9 @@ function createSearchClient(React22) {
       [openTarget, resultWords, titleOf, jumpQuery, scope, filters]
     );
     const pickKey = (session, question, paragraph) => [session.id, question.seq, paragraph.kind, paragraph.seq, paragraph.index].join("|");
-    const openParagraph = useCallback12(
-      (session, question, paragraph) => {
+    const openParagraph = useCallback13(
+      async (session, question, paragraph) => {
+        if ((session.sourceEdits || paragraph.edits) && !await prepareTarget(session, paragraph)) return;
         markOpened(pickKey(session, question, paragraph));
         openTarget(
           session.id,
@@ -28208,9 +28658,9 @@ function createSearchClient(React22) {
       },
       [openTarget, resultWords, titleOf, jumpQuery, scope, filters]
     );
-    const [trace, setTrace] = useState16(null);
-    const traceAbort = useRef17(null);
-    useEffect17(() => {
+    const [trace, setTrace] = useState17(null);
+    const traceAbort = useRef18(null);
+    useEffect18(() => {
       setTrace(null);
       return () => traceAbort.current?.abort();
     }, [result]);
@@ -28275,7 +28725,7 @@ function createSearchClient(React22) {
           "span",
           { className: "dsh-cg-para-meta" },
           extraField ? h3("span", null, t("global.field." + paragraph.kind)) : errorOnly ? h3("span", { className: "dsh-cg-para-tag--err" }, t("error.only")) : editedFile ? h3("span", { className: "dsh-cg-para-tag--edit" }, t("file.edited")) : h3("span", null, fileOnly ? t("file.only") : t("global.paragraph.label", { index: paragraph.index })),
-          paragraph.surface ? h3("span", { className: "dsh-cg-surface" }, t("global." + paragraph.surface)) : null,
+          paragraph.edits || session.sourceEdits ? h3("span", { className: "dsh-cg-surface" }, t("global.inactive") + " " + (paragraph.edits ?? session.sourceEdits).at(-1).index) : paragraph.surface ? h3("span", { className: "dsh-cg-surface" }, t("global." + paragraph.surface)) : null,
           typeof paragraph.hits === "number" && paragraph.hits > 1 ? h3("span", { className: "dsh-cg-para-hits" }, t("global.paragraph.hits", { count: paragraph.hits })) : null,
           traceOnly ? h3("span", { className: "dsh-cg-trace-link" }, t("trace.label")) : pendingRow === pickKey(session, question, paragraph) ? spinner("sm") : h3(
             "span",
@@ -28300,14 +28750,14 @@ function createSearchClient(React22) {
       const open = expanded.has(openKey);
       const paragraphs = Array.isArray(question.paragraphs) ? question.paragraphs : [];
       const inputFiles = Array.isArray(question.inputFiles) ? question.inputFiles : [];
-      const hidden = question.omittedMatches ?? 0;
+      const hidden2 = question.omittedMatches ?? 0;
       const expandable = paragraphs.length > 0;
       const traceOnly = question.surface && question.surface !== "current";
       const label = h3(
         "span",
         { className: "dsh-cg-q-tag" },
         t("global.question.label", { number: question.logicalTurn ?? question.number }),
-        question.surface ? " \xB7 " + t("global." + question.surface) : ""
+        question.edits || session.sourceEdits ? " \xB7 " + t("global.inactive") + " " + (question.edits ?? session.sourceEdits).at(-1).index : question.surface ? " \xB7 " + t("global." + question.surface) : ""
       );
       const text = h3(
         "span",
@@ -28338,7 +28788,7 @@ function createSearchClient(React22) {
             onClick: () => toggle(openKey)
           }, h3(IconCaret, { className: "dsh-cg-caret", open })) : h3("span", { className: "dsh-cg-caret-space" }),
           head,
-          hidden > 0 ? h3("span", { className: "dsh-cg-hits" }, t("global.paragraph.more", { count: hidden })) : null
+          hidden2 > 0 ? h3("span", { className: "dsh-cg-hits" }, t("global.paragraph.more", { count: hidden2 })) : null
         ),
         traceOnly ? traceInfo(session, question) : null,
         inputFiles.length === 0 ? null : h3(
@@ -28430,6 +28880,11 @@ function createSearchClient(React22) {
             ),
             session.origin === "side" ? h3("span", { className: "dsh-cg-kind-pill", title: session.parentSession }, "\u4FA7\u804A") : null,
             !canExpand && titleHit && !details ? h3("span", { className: "dsh-cg-kind-pill dsh-cg-kind-pill--title" }, t("global.badge.titleOnly")) : null,
+            !canExpand && session.sourceEdits ? h3(
+              "span",
+              { className: "dsh-cg-kind-pill" },
+              t("global.inactive") + " " + session.sourceEdits.at(-1).index
+            ) : null,
             hits > 0 ? h3("span", { className: "dsh-cg-hits" }, t("global.resultCount", { count: hits })) : null,
             session.deleted ? h3("span", { className: "dsh-cg-kind-pill dsh-cg-deleted" }, t("global.deleted")) : h3("button", { type: "button", className: "dsh-cg-open", "aria-current": canExpand && picked === openKey ? "true" : void 0, onClick: () => openSession(session) }, t("open"))
           ),
@@ -28454,7 +28909,7 @@ function createSearchClient(React22) {
     };
     const stats = result !== null && result.stats !== null && typeof result.stats === "object" ? result.stats : null;
     const coverage = result !== null && result.coverage !== null && typeof result.coverage === "object" ? result.coverage : null;
-    const { ordered: sessions, contentCount, titleOnlyCount } = useMemo7(
+    const { ordered: sessions, contentCount, titleOnlyCount } = useMemo8(
       () => prioritizeSessions(result !== null ? result.sessions : [], result?.order),
       [result]
     );
@@ -28467,7 +28922,7 @@ function createSearchClient(React22) {
     const pageTo = activeOffset + sessions.length;
     const currentPage = Math.floor(activeOffset / effectivePageSize) + 1;
     const totalPages = Math.max(currentPage, Math.ceil(Math.max(totalMatches, pageTo) / effectivePageSize));
-    useLayoutEffect9(() => {
+    useLayoutEffect10(() => {
       if (!revealPage.current || status !== "ready" || result?.offset !== offset) return;
       revealPage.current = false;
       const body2 = bodyRef.current;
@@ -28479,25 +28934,25 @@ function createSearchClient(React22) {
         body2.querySelector("[data-csearch-row]:not(:disabled)")?.focus({ preventScroll: true });
       }
     }, [offset, result, status]);
-    const scrollBodyTop = useCallback12(() => {
+    const scrollBodyTop = useCallback13(() => {
       globalMemory.picked = "";
       setPicked("");
       revealPage.current = true;
     }, []);
-    const goPrevPage = useCallback12(() => {
+    const goPrevPage = useCallback13(() => {
       if (status === "loading" || activeOffset <= 0) return;
       const prev = Math.max(0, activeOffset - effectivePageSize);
       setOffset(prev);
       globalMemory.offset = prev;
       scrollBodyTop();
     }, [status, activeOffset, effectivePageSize, scrollBodyTop]);
-    const goNextPage = useCallback12(() => {
+    const goNextPage = useCallback13(() => {
       if (status === "loading" || nextOffset === null) return;
       setOffset(nextOffset);
       globalMemory.offset = nextOffset;
       scrollBodyTop();
     }, [status, nextOffset, scrollBodyTop]);
-    const tree = useMemo7(() => {
+    const tree = useMemo8(() => {
       if (result === null) return null;
       const items = [];
       let sepInserted = false;
@@ -28749,6 +29204,7 @@ function createSearchClient(React22) {
     const optionSummary = [
       supportsSurfaces && surface !== "all" && t("global." + surface),
       order !== "time" && t("global." + order),
+      includeInactive && t("global.includeInactive"),
       includeDeleted && t("global.includeDeleted")
     ].filter(Boolean);
     const syntaxExamples = [
@@ -29175,6 +29631,17 @@ function createSearchClient(React22) {
           h3(
             "label",
             { className: "dsh-cg-scope-label" },
+            h3("input", { type: "checkbox", checked: includeInactive, onChange: (event) => {
+              globalMemory.includeInactive = event.target.checked;
+              setIncludeInactive(event.target.checked);
+              resetPage();
+            } }),
+            " ",
+            t("global.includeInactive")
+          ),
+          h3(
+            "label",
+            { className: "dsh-cg-scope-label" },
             h3("input", { type: "checkbox", checked: includeDeleted, onChange: (event) => {
               savedFilters.current = true;
               setIncludeDeleted(event.target.checked);
@@ -29220,6 +29687,7 @@ function createSearchClient(React22) {
           )
         ),
         stats === null || contentCount === 0 ? null : h3("div", { className: "dsh-cg-legend" }, t("global.legend")),
+        versionError && h3("div", { className: "dsh-cg-state", role: "alert" }, versionError),
         indexError ? h3(
           "div",
           { className: "dsh-cg-state", role: "alert" },
@@ -29232,8 +29700,8 @@ function createSearchClient(React22) {
   }
   function OpeningMask(props) {
     const t = props.t;
-    const [state, setState] = useState16(openingSnapshot);
-    useEffect17(() => onOpeningChange((next) => setState(next)), []);
+    const [state, setState] = useState17(openingSnapshot);
+    useEffect18(() => onOpeningChange((next) => setState(next)), []);
     if (state.failure) return h3("div", { className: "dsh-cg-jump", role: "alert" }, t(state.failure === true ? "global.jumpFailed" : state.failure));
     if (!state.active) return null;
     const heading = state.turn === null ? t("opening.title") : t("jump.title", { turn: state.turn });
@@ -29253,9 +29721,9 @@ function createSearchClient(React22) {
     const sessionId = props.sessionId;
     const useSession = props.useSession;
     const openState = useSession((snapshot) => snapshot.openState);
-    const [token, setToken] = useState16(0);
-    useEffect17(() => onOpeningChange(() => setToken((value) => value + 1)), []);
-    useEffect17(() => {
+    const [token, setToken] = useState17(0);
+    useEffect18(() => onOpeningChange(() => setToken((value) => value + 1)), []);
+    useEffect18(() => {
       if (!isOpening(sessionId)) return;
       if (openState === "error") {
         finishJump(sessionId, false);
@@ -29270,7 +29738,7 @@ function createSearchClient(React22) {
     const useSession = props.useSession;
     const openPanel = props.openPanel;
     const openState = useSession((snapshot) => snapshot.openState);
-    useEffect17(() => {
+    useEffect18(() => {
       if (openState !== "open") return;
       const until = panelOpenWanted(sessionId);
       if (until === 0) return;
@@ -29287,13 +29755,13 @@ function createSearchClient(React22) {
     const nodes = useChat((snapshot) => snapshot.nodes);
     const openState = useSession((snapshot) => snapshot.openState);
     const historyStatus = useSession((snapshot) => snapshot.historyLoadStatus);
-    const [request2, setRequest] = useState16(0);
-    const latest = useRef17(null);
+    const [request2, setRequest] = useState17(0);
+    const latest = useRef18(null);
     latest.current = { order, nodes, openState, historyStatus };
-    useEffect17(() => onJumpRequest((target) => {
+    useEffect18(() => onJumpRequest((target) => {
       if (target === sessionId) setRequest((value) => value + 1);
     }), [sessionId]);
-    useEffect17(() => {
+    useEffect18(() => {
       const pending2 = pendingJumps.get(sessionId);
       if (!pending2) return;
       let cancelled = false;
@@ -29352,7 +29820,16 @@ function createSearchClient(React22) {
     document.head.appendChild(tag);
     return () => tag.remove();
   }
-  function apply9(ctx, history) {
+  function apply10(ctx, history) {
+    ctx.effect(() => {
+      const invalidate = () => {
+        globalMemory.editsChanged = true;
+        globalMemory.response = null;
+        globalMemory.offset = 0;
+      };
+      window.addEventListener?.(VERSION_CHANGE, invalidate);
+      return () => window.removeEventListener?.(VERSION_CHANGE, invalidate);
+    });
     navigation = history;
     const t = ctx.locale.bind(NS);
     ctx.effect(() => ctx.locale.register(NS, { zh: { ...zh, ...INDEX_I18N.zh }, en: { ...en, ...INDEX_I18N.en } }), "conversation-search: dictionaries");
@@ -29573,7 +30050,7 @@ function createSearchClient(React22) {
     inject: ["slots", "locale"],
     openSideTarget,
     landTreeTurn,
-    apply: apply9,
+    apply: apply10,
     build: BUILD,
     highlight: HIGHLIGHT
   };
@@ -30008,6 +30485,7 @@ function WorkspaceStatus({
   useSessionStatus,
   usePanelInfo,
   openSession,
+  sidebarRight,
   jobsState
 }) {
   const isWide = wide !== false;
@@ -30019,7 +30497,20 @@ function WorkspaceStatus({
   const projections = useStandard(useSessions, (state) => state?.projectionsBySession, EMPTY_SESSIONS);
   const statuses = useStandard(useSessionStatus, (state) => state, EMPTY_STATUSES);
   const activePanelId = useStandard(usePanelInfo, (info) => info?.activePanelId ?? null, null);
-  const currentId = activePanelId !== null ? void 0 : activity?.currentId;
+  const [sideId, setSideId] = import_react19.default.useState(null);
+  import_react19.default.useEffect(() => {
+    const sync = () => setSideId(activeSidechatId(sidebarRight));
+    sync();
+    const off = sidebarRight?.openTabs?.subscribe?.(sync);
+    const unwatch = sidebarRight?.mounted?.subscribe?.(sync);
+    window.addEventListener("dswb:sidebar-selection", sync);
+    return () => {
+      off?.();
+      unwatch?.();
+      window.removeEventListener("dswb:sidebar-selection", sync);
+    };
+  }, [sidebarRight]);
+  const currentId = activePanelId !== null ? void 0 : sideId && sessions[sideId]?.parentId === activity?.currentId ? sideId : activity?.currentId;
   const titleMap = import_react19.default.useMemo(() => {
     const map = /* @__PURE__ */ new Map();
     for (const workspace of Array.isArray(items) ? items : []) {
@@ -30063,6 +30554,7 @@ function WorkspaceStatus({
     const result = typeof projectActivity === "function" ? projectActivity(items, sessions, statuses, archived, liveMap, {
       projections,
       sideUsage: getSideUsage(),
+      hiddenSides: getHiddenSides(),
       bgJobsMap: liveJobs,
       draftMap: getActiveDraftMap(),
       draftSortMode: getDraftSortMode()
@@ -30407,6 +30899,7 @@ function apply4(ctx) {
         order: SLOT_CONFIG.ORDER,
         inject: () => ({
           openSession: (sessionId) => openNativeSession(ctx, sessionId),
+          sidebarRight: ctx.get("sidebarRight"),
           jobsState: ctx.get?.("jobs")?.state
         })
       },
@@ -30928,6 +31421,11 @@ function MessageEditController(props) {
     setRunning(Boolean(data.running));
   }, []);
   (0, import_react20.useEffect)(() => ensureStyleTag(), []);
+  (0, import_react20.useEffect)(() => {
+    const update = (event) => applyVersionState(event.detail);
+    window.addEventListener(VERSION_CHANGE, update);
+    return () => window.removeEventListener(VERSION_CHANGE, update);
+  }, [applyVersionState]);
   const fetchState = (0, import_react20.useCallback)(async (sessionId) => {
     if (!sessionId || sessionId !== sessionRef.current) return;
     const reqId = ++reqSeqRef.current;
@@ -31126,6 +31624,7 @@ function MessageEditController(props) {
         return;
       }
       applyVersionState(data);
+      publishVersion(data);
       setEditing(null);
       setModifiedFiles([]);
       setEditAttachments([]);
@@ -31138,18 +31637,12 @@ function MessageEditController(props) {
   const handleSwitchVersion = (0, import_react20.useCallback)(async (branchPointId, targetVersionId) => {
     if (!sid || switching) return;
     setSwitching(true);
-    setEditing(null);
     setError(null);
     try {
-      const res = await fetch(`${API_BASE}/switch`, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ sessionId: sid, branchPointId, targetVersionId })
-      });
-      const data = await res.json().catch(() => null);
-      if (res.ok && data && data.ok === true) {
-        applyVersionState(data);
-      }
+      const data = await switchEdits(sid, [{ branchPointId, versionId: targetVersionId }]);
+      if (data) setEditing(null);
+    } catch (failure) {
+      setError(failure.message);
     } finally {
       setSwitching(false);
     }
@@ -32276,10 +32769,1744 @@ function apply7(ctx) {
   );
 }
 
-// src/client.js
-var search = createSearchClient(import_react23.default);
-var inject8 = [.../* @__PURE__ */ new Set([...inject3, ...search.inject, ...inject4, ...inject5, ...inject6, ...inject, ...inject2])];
+// src/request-trace/client.jsx
+var import_react23 = __toESM(require("react"), 1);
+var import_react_dom10 = require("react-dom");
+
+// src/request-trace/model.js
+var TRACE_PHASE = Object.freeze({
+  IDLE: "idle",
+  PREPARING: "preparing",
+  COMPACTING: "compacting",
+  TTFT: "ttft",
+  REASONING: "reasoning",
+  GENERATING: "generating",
+  PREPARING_TOOL: "preparing_tool",
+  TOOL_RUNNING: "tool_running",
+  WAITING_APPROVAL: "waiting_approval",
+  WAITING_USER: "waiting_user",
+  RETRYING: "retrying",
+  STEP_GAP: "step_gap"
+});
+var TRACE_MODES = Object.freeze({
+  BAR: "bar",
+  // Scheme A (default): inline pill + compact breadcrumb + expandable steps
+  INLINE: "inline",
+  // Scheme B: strict single-line pill + hover/click popover
+  OFF: "off"
+  // Disabled: native DSH RunningStatus untouched
+});
+var TRACE_MODE_STORAGE_KEY = "dswb:request-trace-mode:v1";
+var USER_WAIT_TOOLS = /* @__PURE__ */ new Set(["ask_user_question", "exit_plan_mode", "request_user_input"]);
+var MAX_TAIL_SCAN = 2500;
+function normalizeTraceMode(value) {
+  if (value === TRACE_MODES.INLINE || value === TRACE_MODES.OFF || value === TRACE_MODES.BAR) {
+    return value;
+  }
+  return TRACE_MODES.BAR;
+}
+function finiteTime(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+function compactToolName(raw) {
+  if (typeof raw !== "string") return "tool";
+  const trimmed = raw.trim();
+  if (!trimmed) return "tool";
+  let name = trimmed;
+  const dunder = name.lastIndexOf("__");
+  if (dunder > 0 && dunder < name.length - 2) {
+    name = name.slice(dunder + 2);
+  } else {
+    const slash = name.lastIndexOf("/");
+    if (slash > 0 && slash < name.length - 1) name = name.slice(slash + 1);
+  }
+  if (name.length > 20) return `${name.slice(0, 19)}\u2026`;
+  return name;
+}
+function formatPhaseDuration(ms) {
+  const safe = Number.isFinite(ms) && ms > 0 ? ms : 0;
+  if (safe < 1e4) {
+    return `${(safe / 1e3).toFixed(1)}s`;
+  }
+  const whole = Math.floor(safe / 1e3);
+  if (whole < 60) return `${whole}s`;
+  const minutes = Math.floor(whole / 60);
+  const seconds = whole % 60;
+  if (minutes < 60) return `${minutes}m${seconds}s`;
+  const hours = Math.floor(minutes / 60);
+  const remMin = minutes % 60;
+  return `${hours}h${remMin}m`;
+}
+function extractRetryMeta(data) {
+  const retry = Number.isSafeInteger(data?.retry) ? data.retry : 1;
+  const maximum = Number.isSafeInteger(data?.maxRetries) ? data.maxRetries : Number.isSafeInteger(data?.maximum) ? data.maximum : null;
+  const delayMs = finiteTime(data?.delayMs) ?? finiteTime(data?.delay) ?? 0;
+  const failure = data?.failure && typeof data.failure === "object" ? data.failure : data?.error && typeof data.error === "object" ? data.error : null;
+  const status = Number.isSafeInteger(failure?.status) ? failure.status : null;
+  const code = typeof failure?.code === "string" && failure.code ? failure.code : null;
+  const message = typeof failure?.message === "string" && failure.message ? failure.message.trim() : null;
+  let reason = "";
+  if (status) reason = `HTTP ${status}`;
+  else if (code && code !== "UNKNOWN") reason = code;
+  else if (message) reason = message.length > 32 ? `${message.slice(0, 31)}\u2026` : message;
+  return { retry, maximum, delayMs, status, reason };
+}
+function isSubstantiveDelta(chunk) {
+  if (!chunk || typeof chunk !== "object") return false;
+  if (chunk.type === "text-delta" || chunk.type === "reasoning-delta") {
+    return typeof chunk.text === "string" && chunk.text.trim() !== "";
+  }
+  if (chunk.type === "tool-call-delta") {
+    return Boolean(chunk.name) || typeof chunk.argumentsDelta === "string" && chunk.argumentsDelta !== "";
+  }
+  return false;
+}
+function createStepRecord(stepNumber, startAt) {
+  return {
+    step: stepNumber,
+    startAt,
+    endAt: null,
+    ttftStartAt: startAt,
+    ttftMs: null,
+    reasoningMs: 0,
+    generatingMs: 0,
+    preparingToolMs: 0,
+    toolMs: 0,
+    retryMs: 0,
+    approvalMs: 0,
+    retries: 0,
+    retryReason: "",
+    tools: [],
+    preparingToolNames: [],
+    activeSubPhase: { kind: TRACE_PHASE.TTFT, startAt }
+  };
+}
+var RequestTraceTracker = class {
+  constructor() {
+    this.reset();
+    this.lastRevision = -1;
+  }
+  reset(turn = null, startAt = null) {
+    this.turn = turn;
+    this.turnStartAt = startAt;
+    this.phase = turn === null ? TRACE_PHASE.IDLE : TRACE_PHASE.PREPARING;
+    this.phaseStartAt = startAt ?? 0;
+    this.phaseMeta = {};
+    this.steps = [];
+    this.currentStep = null;
+    this.openTools = /* @__PURE__ */ new Map();
+    this.openApprovals = /* @__PURE__ */ new Map();
+    this.openCompactionAt = null;
+    this.pendingRetry = null;
+    this.lastEventAt = startAt ?? 0;
+    this.lastChunkAt = 0;
+    this.turnClosed = false;
+    this.version = (this.version || 0) + 1;
+  }
+  _closeActiveSubPhase(step, at) {
+    if (!step || !step.activeSubPhase) return;
+    const { kind, startAt } = step.activeSubPhase;
+    const delta = at > startAt ? at - startAt : 0;
+    if (kind === TRACE_PHASE.REASONING) step.reasoningMs += delta;
+    else if (kind === TRACE_PHASE.GENERATING) step.generatingMs += delta;
+    else if (kind === TRACE_PHASE.PREPARING_TOOL) step.preparingToolMs += delta;
+    else if (kind === TRACE_PHASE.TOOL_RUNNING) step.toolMs += delta;
+    else if (kind === TRACE_PHASE.RETRYING) step.retryMs += delta;
+    else if (kind === TRACE_PHASE.WAITING_APPROVAL || kind === TRACE_PHASE.WAITING_USER) {
+      step.approvalMs += delta;
+    }
+    step.activeSubPhase = null;
+  }
+  _enterSubPhase(step, kind, at) {
+    if (!step) return;
+    if (step.activeSubPhase && step.activeSubPhase.kind === kind) return;
+    this._closeActiveSubPhase(step, at);
+    step.activeSubPhase = { kind, startAt: at };
+  }
+  _setPhase(phase, at, meta = {}) {
+    const samePhase = this.phase === phase;
+    const nextMeta = meta;
+    let metaChanged = false;
+    const prevKeys = Object.keys(this.phaseMeta);
+    const nextKeys = Object.keys(nextMeta);
+    if (prevKeys.length !== nextKeys.length) {
+      metaChanged = true;
+    } else {
+      for (let i = 0; i < nextKeys.length; i += 1) {
+        const k = nextKeys[i];
+        if (this.phaseMeta[k] !== nextMeta[k]) {
+          metaChanged = true;
+          break;
+        }
+      }
+    }
+    if (samePhase && !metaChanged) return false;
+    if (!samePhase) {
+      this.phase = phase;
+      this.phaseStartAt = at;
+    }
+    this.phaseMeta = nextMeta;
+    this.version += 1;
+    return true;
+  }
+  _ensureStep(turnNumber, stepNumber, at) {
+    const stepNo = Number.isSafeInteger(stepNumber) && stepNumber > 0 ? stepNumber : this.currentStep ? this.currentStep.step : 1;
+    if (this.turn === null) {
+      this.turn = Number.isSafeInteger(turnNumber) ? turnNumber : 1;
+      this.turnStartAt = at;
+      this.turnClosed = false;
+    }
+    if (this.currentStep && this.currentStep.step === stepNo) return this.currentStep;
+    if (this.currentStep && this.currentStep.endAt === null) {
+      this._closeActiveSubPhase(this.currentStep, at);
+      this.currentStep.endAt = at;
+    }
+    const existing = this.steps.find((s) => s.step === stepNo);
+    if (existing) {
+      this.currentStep = existing;
+      return existing;
+    }
+    const created = createStepRecord(stepNo, at);
+    this.steps.push(created);
+    this.currentStep = created;
+    return created;
+  }
+  _recomputeToolPhase(at) {
+    if (this.openCompactionAt !== null) {
+      return this._setPhase(TRACE_PHASE.COMPACTING, this.openCompactionAt, {});
+    }
+    if (this.openApprovals.size > 0) {
+      const latest = [...this.openApprovals.values()].at(-1);
+      if (this.currentStep) this._enterSubPhase(this.currentStep, TRACE_PHASE.WAITING_APPROVAL, at);
+      return this._setPhase(TRACE_PHASE.WAITING_APPROVAL, latest.startAt, {
+        toolName: latest.toolName || "",
+        count: this.openApprovals.size
+      });
+    }
+    if (this.openTools.size > 0) {
+      let userWaitTool = null;
+      const activeNames = [];
+      let earliestStart = Infinity;
+      for (const tool of this.openTools.values()) {
+        if (tool.startAt < earliestStart) earliestStart = tool.startAt;
+        if (USER_WAIT_TOOLS.has(tool.rawName)) userWaitTool = tool;
+        activeNames.push(tool.name);
+      }
+      if (userWaitTool) {
+        if (this.currentStep) this._enterSubPhase(this.currentStep, TRACE_PHASE.WAITING_USER, at);
+        return this._setPhase(TRACE_PHASE.WAITING_USER, userWaitTool.startAt, {
+          toolName: userWaitTool.name
+        });
+      }
+      const stepTools = this.currentStep ? this.currentStep.tools : [];
+      const doneCount = stepTools.reduce((n, item) => n + (item.endAt !== null ? 1 : 0), 0);
+      const totalCount = stepTools.length || this.openTools.size;
+      const phaseAt = Number.isFinite(earliestStart) ? earliestStart : at;
+      if (this.currentStep) this._enterSubPhase(this.currentStep, TRACE_PHASE.TOOL_RUNNING, at);
+      const displayNames = activeNames.length <= 2 ? activeNames.join(", ") : `${activeNames.slice(0, 2).join(", ")} \u7B49${activeNames.length}\u9879`;
+      return this._setPhase(TRACE_PHASE.TOOL_RUNNING, phaseAt, {
+        toolName: displayNames || "tool",
+        toolNames: activeNames.join(", "),
+        activeCount: this.openTools.size,
+        doneCount,
+        totalCount
+      });
+    }
+    return false;
+  }
+  /** Fold a single durable or transient event. Returns true if visible state changed. */
+  applyEvent(event) {
+    if (!event || typeof event.type !== "string") return false;
+    const at = finiteTime(event.time) ?? this.lastEventAt ?? Date.now();
+    if (at > this.lastEventAt) this.lastEventAt = at;
+    const data = event.data && typeof event.data === "object" ? event.data : {};
+    switch (event.type) {
+      case "turn/start": {
+        const turnNo = Number.isSafeInteger(data.turn) ? data.turn : (this.turn ?? 0) + 1;
+        this.reset(turnNo, at);
+        return true;
+      }
+      case "turn/end": {
+        if (this.currentStep && this.currentStep.endAt === null) {
+          this._closeActiveSubPhase(this.currentStep, at);
+          this.currentStep.endAt = at;
+        }
+        this.openTools.clear();
+        this.openApprovals.clear();
+        this.openCompactionAt = null;
+        this.pendingRetry = null;
+        this.turnClosed = true;
+        return this._setPhase(TRACE_PHASE.IDLE, at, {});
+      }
+      case "session/end-seed": {
+        if (data.inherited === true) {
+          this.reset(null, null);
+          return true;
+        }
+        return false;
+      }
+      case "compaction/start": {
+        this.openCompactionAt = at;
+        return this._setPhase(TRACE_PHASE.COMPACTING, at, {});
+      }
+      case "compaction/end": {
+        if (this.openCompactionAt === null) return false;
+        this.openCompactionAt = null;
+        if (this.openApprovals.size > 0 || this.openTools.size > 0) {
+          return this._recomputeToolPhase(at);
+        }
+        if (this.currentStep && this.currentStep.endAt === null) {
+          return this._setPhase(this.currentStep.activeSubPhase?.kind || TRACE_PHASE.TTFT, at, {});
+        }
+        return this._setPhase(TRACE_PHASE.PREPARING, at, {});
+      }
+      case "step/start": {
+        this.openTools.clear();
+        this.openApprovals.clear();
+        this.pendingRetry = null;
+        const step = this._ensureStep(data.turn, data.step, at);
+        step.startAt = at;
+        step.ttftStartAt = at;
+        step.activeSubPhase = { kind: TRACE_PHASE.TTFT, startAt: at };
+        return this._setPhase(TRACE_PHASE.TTFT, at, { step: step.step });
+      }
+      case "step/end": {
+        let closedStep = false;
+        if (this.currentStep && this.currentStep.endAt === null) {
+          this._closeActiveSubPhase(this.currentStep, at);
+          this.currentStep.endAt = at;
+          closedStep = true;
+          this.version += 1;
+        }
+        this.openTools.clear();
+        this.openApprovals.clear();
+        this.pendingRetry = null;
+        return this._setPhase(TRACE_PHASE.STEP_GAP, at, {}) || closedStep;
+      }
+      case "llm/retry": {
+        const step = this._ensureStep(data.turn, data.step, at);
+        const meta = extractRetryMeta(data);
+        this.pendingRetry = { ...meta, at };
+        step.retries += 1;
+        if (meta.reason) step.retryReason = meta.reason;
+        this._enterSubPhase(step, TRACE_PHASE.RETRYING, at);
+        return this._setPhase(TRACE_PHASE.RETRYING, at, meta);
+      }
+      case "llm/retry-started": {
+        const step = this._ensureStep(data.turn, data.step, at);
+        this._closeActiveSubPhase(step, at);
+        const retryNum = Number.isSafeInteger(data.retry) ? data.retry : step.retries;
+        this.pendingRetry = null;
+        step.ttftStartAt = at;
+        step.ttftMs = null;
+        step.activeSubPhase = { kind: TRACE_PHASE.TTFT, startAt: at };
+        return this._setPhase(TRACE_PHASE.TTFT, at, { step: step.step, retry: retryNum });
+      }
+      case "assistant/live-chunk": {
+        const chunk = data.chunk;
+        if (!chunk || typeof chunk !== "object") return false;
+        if (chunk.type === "usage" || chunk.type === "finish") return false;
+        const step = this._ensureStep(data.turn, data.step, at);
+        this.lastChunkAt = at;
+        let lockedTtft = false;
+        if (step.ttftMs === null && isSubstantiveDelta(chunk)) {
+          step.ttftMs = Math.max(0, at - step.ttftStartAt);
+          lockedTtft = true;
+        }
+        if (chunk.type === "reasoning-delta" || chunk.type === "block-start" && chunk.blockType === "reasoning") {
+          if (chunk.type === "reasoning-delta" && step.ttftMs === null) return false;
+          if (this.phase === TRACE_PHASE.REASONING && !lockedTtft) return false;
+          this._enterSubPhase(step, TRACE_PHASE.REASONING, at);
+          return this._setPhase(TRACE_PHASE.REASONING, at, {}) || lockedTtft;
+        }
+        if (chunk.type === "text-delta" || chunk.type === "block-start" && chunk.blockType === "text") {
+          if (chunk.type === "text-delta" && step.ttftMs === null) return false;
+          if (this.phase === TRACE_PHASE.GENERATING && !lockedTtft) return false;
+          this._enterSubPhase(step, TRACE_PHASE.GENERATING, at);
+          return this._setPhase(TRACE_PHASE.GENERATING, at, {}) || lockedTtft;
+        }
+        if (chunk.type === "tool-call-delta" || chunk.type === "block-start" && chunk.blockType === "tool-call") {
+          const toolName = chunk.type === "tool-call-delta" && chunk.name ? compactToolName(chunk.name) : this.phase === TRACE_PHASE.PREPARING_TOOL ? this.phaseMeta.toolName || "" : "";
+          if (toolName && !step.preparingToolNames.includes(toolName)) {
+            step.preparingToolNames.push(toolName);
+          }
+          if (this.phase === TRACE_PHASE.PREPARING_TOOL && this.phaseMeta.toolName === toolName && !lockedTtft) {
+            return false;
+          }
+          this._enterSubPhase(step, TRACE_PHASE.PREPARING_TOOL, at);
+          return this._setPhase(TRACE_PHASE.PREPARING_TOOL, at, { toolName }) || lockedTtft;
+        }
+        return lockedTtft;
+      }
+      case "assistant/message": {
+        if (event.surfaceOp && event.surfaceOp !== "append") return false;
+        const step = this._ensureStep(data.turn, data.step, at);
+        this._closeActiveSubPhase(step, at);
+        const content = Array.isArray(data.message?.content) ? data.message.content : [];
+        const hasTools = content.some((b) => b && b.type === "tool-call");
+        if (hasTools && this.openTools.size === 0 && this.openApprovals.size === 0) {
+          const firstTool = content.find((b) => b && b.type === "tool-call");
+          const name = firstTool?.name ? compactToolName(firstTool.name) : "";
+          this._enterSubPhase(step, TRACE_PHASE.TOOL_RUNNING, at);
+          return this._setPhase(TRACE_PHASE.TOOL_RUNNING, at, {
+            toolName: name || "tool",
+            toolNames: name || "tool",
+            activeCount: content.filter((b) => b && b.type === "tool-call").length,
+            doneCount: 0,
+            totalCount: content.filter((b) => b && b.type === "tool-call").length
+          });
+        }
+        return false;
+      }
+      case "tool/call": {
+        const callId = typeof data.callId === "string" ? data.callId : String(data.callId || "");
+        if (!callId) return false;
+        const step = this._ensureStep(data.turn, data.step, at);
+        const rawName = typeof data.name === "string" ? data.name : "tool";
+        const name = compactToolName(rawName);
+        let entry = this.openTools.get(callId);
+        if (!entry) {
+          entry = { callId, rawName, name, startAt: at, endAt: null, isError: false };
+          this.openTools.set(callId, entry);
+          step.tools.push(entry);
+        }
+        return this._recomputeToolPhase(at);
+      }
+      case "tool/result": {
+        const callId = data.message?.source?.callId ?? data.message?.toolCallId ?? data.callId;
+        const id = typeof callId === "string" ? callId : "";
+        if (!id) return false;
+        const entry = this.openTools.get(id);
+        if (entry) {
+          entry.endAt = at;
+          entry.isError = data.message?.isError === true || Boolean(data.error);
+          this.openTools.delete(id);
+        }
+        if (this.openApprovals.size > 0 || this.openTools.size > 0) {
+          return this._recomputeToolPhase(at);
+        }
+        if (this.currentStep) this._closeActiveSubPhase(this.currentStep, at);
+        return this._setPhase(TRACE_PHASE.STEP_GAP, at, {});
+      }
+      case "tool/ptc-dispatch-start": {
+        const subId = typeof data.subCallId === "string" ? data.subCallId : "";
+        if (!subId) return false;
+        const step = this._ensureStep(data.turn, data.step, at);
+        const rawName = typeof data.name === "string" ? data.name : "tool";
+        const name = compactToolName(rawName);
+        if (!this.openTools.has(subId)) {
+          const entry = { callId: subId, rawName, name, startAt: at, endAt: null, isError: false };
+          this.openTools.set(subId, entry);
+          step.tools.push(entry);
+        }
+        return this._recomputeToolPhase(at);
+      }
+      case "tool/ptc-dispatch": {
+        const subId = typeof data.subCallId === "string" ? data.subCallId : "";
+        if (!subId) return false;
+        const entry = this.openTools.get(subId);
+        if (entry) {
+          entry.endAt = at;
+          entry.isError = data.isError === true || Boolean(data.error);
+          this.openTools.delete(subId);
+        }
+        if (this.openApprovals.size > 0 || this.openTools.size > 0) {
+          return this._recomputeToolPhase(at);
+        }
+        return false;
+      }
+      case "approval/asked": {
+        const id = typeof data.id === "string" ? data.id : String(data.id || "");
+        if (!id) return false;
+        const toolName = typeof data.toolName === "string" ? compactToolName(data.toolName) : typeof data.name === "string" ? compactToolName(data.name) : "";
+        this.openApprovals.set(id, { id, toolName, startAt: at });
+        return this._recomputeToolPhase(at);
+      }
+      case "approval/decided": {
+        const id = typeof data.id === "string" ? data.id : String(data.id || "");
+        if (!id || !this.openApprovals.has(id)) return false;
+        this.openApprovals.delete(id);
+        if (this.openApprovals.size > 0 || this.openTools.size > 0) {
+          return this._recomputeToolPhase(at);
+        }
+        return this._setPhase(TRACE_PHASE.TOOL_RUNNING, at, { toolName: "tool" });
+      }
+      default:
+        return false;
+    }
+  }
+  /**
+   * Tail-bounded rebuild from a complete event window: walks backwards only
+   * to the latest `turn/start` (never scanning full multi-hundred-turn logs).
+   */
+  rebuildFromEntries(entries) {
+    this.reset(null, null);
+    if (!Array.isArray(entries) || entries.length === 0) return true;
+    const floor = Math.max(0, entries.length - MAX_TAIL_SCAN);
+    let startIdx = -1;
+    for (let i = entries.length - 1; i >= floor; i -= 1) {
+      const ev = entries[i]?.event ?? entries[i];
+      if (!ev || typeof ev.type !== "string") continue;
+      if (ev.type === "turn/start") {
+        startIdx = i;
+        break;
+      }
+      if (ev.type === "turn/end" || ev.type === "session/end-seed" && ev.data?.inherited === true) {
+        this.turnClosed = true;
+        return true;
+      }
+    }
+    if (startIdx < 0) return true;
+    for (let i = startIdx; i < entries.length; i += 1) {
+      const ev = entries[i]?.event ?? entries[i];
+      if (ev) this.applyEvent(ev);
+    }
+    return true;
+  }
+  /**
+   * Consume a `SessionEventWindow` incrementally.
+   * Returns `true` ONLY when visible trace state actually changed.
+   */
+  acceptWindow(window2) {
+    if (!window2 || typeof window2 !== "object") return false;
+    const rev = typeof window2.revision === "number" ? window2.revision : -1;
+    if (rev >= 0 && rev === this.lastRevision) return false;
+    const change = window2.change;
+    const contiguous = this.lastRevision >= 0 && rev === this.lastRevision + 1;
+    if (contiguous && change && change.kind === "prepend") {
+      this.lastRevision = rev;
+      return false;
+    }
+    if (contiguous && change && change.kind === "append") {
+      this.lastRevision = rev;
+      let changed = false;
+      const added = Array.isArray(change.entries) ? change.entries : [];
+      for (let i = 0; i < added.length; i += 1) {
+        const ev = added[i]?.event ?? added[i];
+        if (ev && this.applyEvent(ev)) changed = true;
+      }
+      return changed;
+    }
+    if (contiguous && change && change.kind === "settle-assistant") {
+      this.lastRevision = rev;
+      const ev = change.entry?.event ?? change.entry;
+      return ev ? this.applyEvent(ev) : false;
+    }
+    this.lastRevision = rev;
+    return this.rebuildFromEntries(window2.entries);
+  }
+  /**
+   * Compute a lightweight immutable display model at timestamp `now`.
+   * Called ONLY on phase transitions or the throttled clock tick (250ms–1000ms).
+   */
+  buildView(now = Date.now(), { running = true, fallbackStartAt = null } = {}) {
+    const effectiveNow = Number.isFinite(now) ? now : Date.now();
+    const hasActiveTurn = this.turn !== null && !this.turnClosed && this.phase !== TRACE_PHASE.IDLE;
+    const phase = hasActiveTurn ? this.phase : running ? TRACE_PHASE.PREPARING : TRACE_PHASE.IDLE;
+    if (phase === TRACE_PHASE.IDLE) return null;
+    const phaseStartAt = hasActiveTurn ? this.phaseStartAt || this.turnStartAt || fallbackStartAt || effectiveNow : fallbackStartAt || effectiveNow;
+    const phaseElapsedMs = Math.max(0, effectiveNow - phaseStartAt);
+    const currentStep = hasActiveTurn ? this.currentStep : null;
+    const stepNumber = currentStep ? currentStep.step : this.steps.length || 1;
+    const meta = hasActiveTurn ? this.phaseMeta : {};
+    let label = "\u51C6\u5907\u8BF7\u6C42\u4E2D";
+    let detail = "";
+    let tone = "ttft";
+    let countdownSec = null;
+    switch (phase) {
+      case TRACE_PHASE.PREPARING:
+        label = "\u51C6\u5907\u8BF7\u6C42\u4E2D";
+        tone = "ttft";
+        break;
+      case TRACE_PHASE.COMPACTING:
+        label = "\u538B\u7F29\u4E0A\u4E0B\u6587\u4E2D";
+        tone = "reason";
+        break;
+      case TRACE_PHASE.TTFT:
+        label = meta.retry ? "\u91CD\u8BD5\u7B49\u5F85\u9996\u5B57" : "\u7B49\u5F85\u9996\u5B57";
+        tone = "ttft";
+        break;
+      case TRACE_PHASE.REASONING:
+        label = "\u6DF1\u5EA6\u601D\u8003\u4E2D";
+        tone = "reason";
+        break;
+      case TRACE_PHASE.GENERATING:
+        label = "\u751F\u6210\u8F93\u51FA\u4E2D";
+        tone = "gen";
+        break;
+      case TRACE_PHASE.PREPARING_TOOL:
+        label = "\u6784\u5EFA\u5DE5\u5177\u53C2\u6570";
+        detail = meta.toolName || "";
+        tone = "tool";
+        break;
+      case TRACE_PHASE.TOOL_RUNNING: {
+        label = "\u7B49\u5F85\u5DE5\u5177\u8FD4\u56DE";
+        const progress = meta.totalCount > 1 ? ` (${meta.doneCount}/${meta.totalCount})` : "";
+        detail = meta.toolName ? `${meta.toolName}${progress}` : progress.trim();
+        tone = "tool";
+        break;
+      }
+      case TRACE_PHASE.WAITING_APPROVAL:
+        label = "\u7B49\u5F85\u7528\u6237\u5BA1\u6279";
+        detail = meta.toolName || "";
+        tone = "tool";
+        break;
+      case TRACE_PHASE.WAITING_USER:
+        label = "\u7B49\u5F85\u7528\u6237\u56DE\u590D";
+        tone = "tool";
+        break;
+      case TRACE_PHASE.RETRYING: {
+        const retryTag = meta.maximum ? ` (${meta.retry}/${meta.maximum})` : meta.retry ? ` (#${meta.retry})` : "";
+        label = `\u7B49\u5F85\u91CD\u8BD5${retryTag}`;
+        if (meta.delayMs > 0) {
+          const remainMs = Math.max(0, phaseStartAt + meta.delayMs - effectiveNow);
+          countdownSec = Math.ceil(remainMs / 1e3);
+          detail = `${countdownSec}s`;
+        } else if (meta.reason) {
+          detail = meta.reason;
+        }
+        tone = "retry";
+        break;
+      }
+      case TRACE_PHASE.STEP_GAP:
+        label = "\u51C6\u5907\u4E0B\u4E00\u6B65";
+        tone = "ttft";
+        break;
+    }
+    let ttftSum = 0;
+    let ttftCount = 0;
+    let totalModelMs = 0;
+    let totalToolMs = 0;
+    let totalRetries = 0;
+    const steps = this.steps.map((s) => {
+      const liveSub = s.activeSubPhase;
+      const liveDelta = liveSub ? Math.max(0, effectiveNow - liveSub.startAt) : 0;
+      const reasoningMs = s.reasoningMs + (liveSub?.kind === TRACE_PHASE.REASONING ? liveDelta : 0);
+      const generatingMs = s.generatingMs + (liveSub?.kind === TRACE_PHASE.GENERATING ? liveDelta : 0);
+      const preparingToolMs = s.preparingToolMs + (liveSub?.kind === TRACE_PHASE.PREPARING_TOOL ? liveDelta : 0);
+      const toolMs = s.toolMs + (liveSub?.kind === TRACE_PHASE.TOOL_RUNNING ? liveDelta : 0);
+      const retryMs = s.retryMs + (liveSub?.kind === TRACE_PHASE.RETRYING ? liveDelta : 0);
+      const approvalMs = s.approvalMs + (liveSub?.kind === TRACE_PHASE.WAITING_APPROVAL || liveSub?.kind === TRACE_PHASE.WAITING_USER ? liveDelta : 0);
+      const ttftMs = s.ttftMs !== null ? s.ttftMs : liveSub?.kind === TRACE_PHASE.TTFT ? Math.max(0, effectiveNow - s.ttftStartAt) : null;
+      const ttftDone = s.ttftMs !== null;
+      if (ttftDone) {
+        ttftSum += s.ttftMs;
+        ttftCount += 1;
+      }
+      totalModelMs += (ttftMs || 0) + reasoningMs + generatingMs + preparingToolMs;
+      totalToolMs += toolMs;
+      totalRetries += s.retries;
+      const totalMs = s.endAt !== null ? Math.max(0, s.endAt - s.startAt) : Math.max(0, effectiveNow - s.startAt);
+      const tools = s.tools.map((t) => ({
+        callId: t.callId,
+        name: t.name,
+        done: t.endAt !== null,
+        isError: t.isError,
+        durationMs: t.endAt !== null ? Math.max(0, t.endAt - t.startAt) : Math.max(0, effectiveNow - t.startAt)
+      }));
+      return {
+        step: s.step,
+        isLive: s.endAt === null,
+        totalMs,
+        ttftMs,
+        ttftDone,
+        reasoningMs,
+        generatingMs,
+        preparingToolMs,
+        toolMs,
+        retryMs,
+        approvalMs,
+        retries: s.retries,
+        retryReason: s.retryReason,
+        tools,
+        activeKind: liveSub?.kind || null
+      };
+    });
+    const activeStepView = steps.at(-1) || null;
+    const trail = [];
+    if (phase === TRACE_PHASE.PREPARING && !activeStepView) {
+      trail.push({ kind: "ttft", text: `\u51C6\u5907\u8BF7\u6C42 ${formatPhaseDuration(phaseElapsedMs)}`, active: true });
+    } else if (phase === TRACE_PHASE.COMPACTING) {
+      trail.push({ kind: "reason", text: `\u538B\u7F29\u4E0A\u4E0B\u6587 ${formatPhaseDuration(phaseElapsedMs)}`, active: true });
+    } else if (activeStepView) {
+      if (activeStepView.retryMs > 0 && phase !== TRACE_PHASE.RETRYING) {
+        trail.push({ kind: "retry", text: `\u91CD\u8BD5 ${formatPhaseDuration(activeStepView.retryMs)}`, active: false });
+      }
+      if (phase === TRACE_PHASE.RETRYING) {
+        const suffix = meta.reason ? `${meta.reason}\uFF0C` : "";
+        const cd = countdownSec !== null ? `${countdownSec}s \u540E\u91CD\u8BD5` : formatPhaseDuration(phaseElapsedMs);
+        trail.push({ kind: "retry", text: `${suffix}${cd}`, active: true });
+      } else {
+        if (activeStepView.ttftMs !== null) {
+          trail.push({
+            kind: "ttft",
+            text: activeStepView.ttftDone ? `\u9996\u5B57 ${formatPhaseDuration(activeStepView.ttftMs)}` : `\u7B49\u5F85\u6A21\u578B\u9996\u5B57 ${formatPhaseDuration(activeStepView.ttftMs)}`,
+            active: !activeStepView.ttftDone && phase === TRACE_PHASE.TTFT
+          });
+        }
+        if (activeStepView.reasoningMs > 0 || phase === TRACE_PHASE.REASONING) {
+          trail.push({
+            kind: "reason",
+            text: `\u601D\u8003 ${formatPhaseDuration(activeStepView.reasoningMs)}`,
+            active: phase === TRACE_PHASE.REASONING
+          });
+        }
+        if (activeStepView.preparingToolMs > 0 && phase === TRACE_PHASE.PREPARING_TOOL) {
+          const tn = meta.toolName ? ` ${meta.toolName}` : "";
+          trail.push({
+            kind: "tool",
+            text: `\u6784\u5EFA${tn} ${formatPhaseDuration(phaseElapsedMs)}`,
+            active: true
+          });
+        }
+        if (activeStepView.tools.length > 0 || phase === TRACE_PHASE.TOOL_RUNNING || phase === TRACE_PHASE.WAITING_APPROVAL || phase === TRACE_PHASE.WAITING_USER) {
+          if (phase === TRACE_PHASE.WAITING_APPROVAL) {
+            trail.push({
+              kind: "tool",
+              text: `\u7B49\u5F85\u6388\u6743${meta.toolName ? ` ${meta.toolName}` : ""} ${formatPhaseDuration(phaseElapsedMs)}`,
+              active: true
+            });
+          } else if (phase === TRACE_PHASE.WAITING_USER) {
+            trail.push({
+              kind: "tool",
+              text: `\u7B49\u5F85\u56DE\u590D ${formatPhaseDuration(phaseElapsedMs)}`,
+              active: true
+            });
+          } else {
+            const runningTool = activeStepView.tools.findLast((t) => !t.done);
+            const tLabel = runningTool ? `\u5DE5\u5177 ${runningTool.name} ${formatPhaseDuration(runningTool.durationMs)}` : `\u5DE5\u5177 \xD7${activeStepView.tools.length} ${formatPhaseDuration(activeStepView.toolMs)}`;
+            trail.push({
+              kind: "tool",
+              text: tLabel,
+              active: phase === TRACE_PHASE.TOOL_RUNNING
+            });
+          }
+        }
+        if (activeStepView.generatingMs > 0 || phase === TRACE_PHASE.GENERATING) {
+          trail.push({
+            kind: "gen",
+            text: `\u8F93\u51FA ${formatPhaseDuration(activeStepView.generatingMs)}`,
+            active: phase === TRACE_PHASE.GENERATING
+          });
+        }
+        if (phase === TRACE_PHASE.STEP_GAP) {
+          trail.push({
+            kind: "ttft",
+            text: "\u51C6\u5907\u4E0B\u4E00\u6B65",
+            active: true
+          });
+        }
+      }
+    }
+    const previousSteps = steps.length > 1 ? steps.slice(0, -1) : [];
+    const lastSettledTtftMs = activeStepView?.ttftDone ? activeStepView.ttftMs : ttftCount > 0 ? Math.round(ttftSum / ttftCount) : null;
+    return {
+      turn: this.turn,
+      stepNumber,
+      stepCount: steps.length || 1,
+      phase,
+      tone,
+      label,
+      detail,
+      phaseElapsedMs,
+      phaseElapsedText: countdownSec !== null ? "" : formatPhaseDuration(phaseElapsedMs),
+      countdownSec,
+      avgTtftMs: ttftCount > 0 ? Math.round(ttftSum / ttftCount) : null,
+      lastSettledTtftMs,
+      totalModelMs,
+      totalToolMs,
+      totalRetries,
+      previousSteps,
+      trail,
+      steps,
+      meta
+    };
+  }
+};
+
+// src/request-trace/client.jsx
+var import_jsx_runtime17 = require("react/jsx-runtime");
+var STYLE_ID2 = "dswb-request-trace-css";
+var ATTR_ROOT = "data-dswb-rt";
+var ATTR_MODE = "data-dswb-rt-mode";
+var ATTR_ROW = "data-dswb-rt-row";
+var ATTR_INLINE = "data-dswb-rt-inline";
+var ATTR_BELOW = "data-dswb-rt-below";
+var DOCK_SLOT = "conversation.composer.dock";
+var SETTINGS_DISPLAY_SLOT = "settings.general.group.display.item";
+var MODE_LABELS = Object.freeze({
+  [TRACE_MODES.BAR]: "\u53CC\u5C42\u8F68\u8FF9",
+  [TRACE_MODES.INLINE]: "\u6781\u7B80\u540C\u884C",
+  [TRACE_MODES.OFF]: "\u5173\u95ED"
+});
+var modeListeners2 = /* @__PURE__ */ new Set();
+var cachedMode = null;
+function getRequestTraceMode() {
+  if (cachedMode !== null) return cachedMode;
+  try {
+    if (typeof localStorage !== "undefined") {
+      cachedMode = normalizeTraceMode(localStorage.getItem(TRACE_MODE_STORAGE_KEY));
+      return cachedMode;
+    }
+  } catch {
+  }
+  cachedMode = TRACE_MODES.BAR;
+  return cachedMode;
+}
+function setRequestTraceMode(nextMode) {
+  const normalized = normalizeTraceMode(nextMode);
+  if (cachedMode === normalized) return normalized;
+  cachedMode = normalized;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(TRACE_MODE_STORAGE_KEY, normalized);
+    }
+  } catch {
+  }
+  for (const fn of modeListeners2) {
+    try {
+      fn(normalized);
+    } catch {
+    }
+  }
+  return normalized;
+}
+function subscribeRequestTraceMode(listener) {
+  modeListeners2.add(listener);
+  return () => modeListeners2.delete(listener);
+}
+function useRequestTraceMode() {
+  const [mode, setMode] = (0, import_react23.useState)(getRequestTraceMode);
+  (0, import_react23.useEffect)(() => {
+    setMode(getRequestTraceMode());
+    const unsub = subscribeRequestTraceMode(setMode);
+    const onStorage = (ev) => {
+      if (ev.key === TRACE_MODE_STORAGE_KEY) {
+        const next = normalizeTraceMode(ev.newValue);
+        cachedMode = next;
+        setMode(next);
+      }
+    };
+    if (typeof window !== "undefined") window.addEventListener("storage", onStorage);
+    return () => {
+      unsub();
+      if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+  return [mode, setRequestTraceMode];
+}
+var REQUEST_TRACE_CSS = `
+[${ATTR_ROOT}="1"]{width:100%;max-width:100%;box-sizing:border-box}
+[${ATTR_ROOT}="1"][${ATTR_MODE}="bar"] [${ATTR_ROW}="1"]{display:flex !important;align-items:center !important;flex-wrap:wrap;width:100%;height:auto !important;min-height:calc(28px + var(--dsh-content-font-delta,0px));column-gap:8px;row-gap:4px}
+[${ATTR_ROOT}="1"][${ATTR_MODE}="inline"] [${ATTR_ROW}="1"]{display:inline-flex !important;align-items:center !important;flex-wrap:wrap;max-width:100%;height:auto !important;min-height:calc(28px + var(--dsh-content-font-delta,0px));column-gap:6px;row-gap:2px}
+[${ATTR_INLINE}]{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;vertical-align:middle}
+[${ATTR_ROOT}="1"][${ATTR_MODE}="bar"] [${ATTR_INLINE}]{flex:1 1 auto}
+[${ATTR_ROOT}="1"][${ATTR_MODE}="inline"] [${ATTR_INLINE}]{flex:0 1 auto}
+[${ATTR_BELOW}]{width:100%;max-width:100%;box-sizing:border-box;contain:layout style}
+[${ATTR_BELOW}]:empty{display:none}
+
+.dswb-rt-vsep{display:inline-block;width:1px;height:11px;flex:none;background:var(--dsw-alias-border-l2,rgba(128,128,128,.24));border-radius:1px}
+
+.dswb-rt-pill{--rt-fg:var(--dsw-alias-state-business-primary,#4176e6);--rt-bg:color-mix(in srgb,var(--rt-fg) 11%,transparent);box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;height:calc(22px + var(--dsh-content-font-delta,0px) * 0.5);padding:0 8px;margin:0;border:none;border-radius:999px;background:var(--rt-bg);color:var(--rt-fg);font-family:inherit;font-size:calc(var(--dsh-content-font-size,14px) - 2.5px);font-weight:500;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;vertical-align:middle}
+.dswb-rt-pill[data-tone="ttft"]{--rt-fg:var(--dsw-alias-state-business-primary,#4176e6)}
+.dswb-rt-pill[data-tone="reason"]{--rt-fg:var(--dsw-static-violet-600,#7c3aed)}
+.dswb-rt-pill[data-tone="tool"]{--rt-fg:var(--dsw-alias-state-warn-label,#c97814)}
+.dswb-rt-pill[data-tone="gen"]{--rt-fg:var(--dsw-alias-state-success-primary,#169049)}
+.dswb-rt-pill[data-tone="retry"]{--rt-fg:var(--dsw-alias-state-error-primary,#d92d20)}
+
+body[data-ds-dark-theme] .dswb-rt-pill{--rt-bg:color-mix(in srgb,var(--rt-fg) 15%,transparent)}
+body[data-ds-dark-theme] .dswb-rt-pill[data-tone="reason"]{--rt-fg:var(--dsw-static-violet-400,#b69cff)}
+body[data-ds-dark-theme] .dswb-rt-pill[data-tone="tool"]{--rt-fg:var(--dsw-alias-state-warn-secondary,#f7ad31)}
+body[data-ds-dark-theme] .dswb-rt-pill[data-tone="gen"]{--rt-fg:var(--dsw-alias-state-success-secondary,#4ed17e)}
+
+.dswb-rt-pill--btn{appearance:none;cursor:pointer;transition:background-color .14s ease,box-shadow .14s ease}
+@media (hover:hover){.dswb-rt-pill--btn:hover{background:color-mix(in srgb,var(--rt-fg) 18%,transparent)}}
+.dswb-rt-pill--btn[aria-expanded="true"]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--rt-fg) 58%,transparent)}
+.dswb-rt-pill--btn:focus-visible,.dswb-rt-toggle:focus-visible,.dswb-rt-seg-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4176e6));outline-offset:1px}
+
+.dswb-rt-dot{width:6px;height:6px;border-radius:999px;background:currentColor;flex:none;display:block;animation:dswb-rt-pulse 1.6s ease-in-out infinite;will-change:transform,opacity}
+.dswb-rt-dot--static{animation:none;will-change:auto}
+@keyframes dswb-rt-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.42;transform:scale(.76)}}
+
+.dswb-rt-pill-label{display:inline-flex;align-items:center;line-height:1;flex:none;white-space:nowrap}
+.dswb-rt-pill-detail{display:inline-block;line-height:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.dswb-rt-mid{display:inline-block;line-height:1;opacity:.55;flex:none}
+
+.dswb-rt-meta{display:inline-flex;align-items:center;gap:4px;font-size:calc(var(--dsh-content-font-size,14px) - 3px);line-height:1;color:var(--dsw-alias-label-tertiary,#81858c);font-variant-numeric:tabular-nums;white-space:nowrap;flex:none}
+
+.dswb-rt-toggle{box-sizing:border-box;appearance:none;margin-left:auto;display:inline-flex;align-items:center;justify-content:center;gap:3px;height:calc(22px + var(--dsh-content-font-delta,0px) * 0.5);padding:0 7px;border-radius:6px;border:none;box-shadow:inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l2,rgba(128,128,128,.2));background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.08));color:var(--dsw-alias-label-secondary,#61666b);font-family:inherit;font-size:calc(var(--dsh-content-font-size,14px) - 3px);font-weight:500;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;flex:none;cursor:pointer;transition:background-color .14s ease,color .14s ease}
+@media (hover:hover){.dswb-rt-toggle:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.14));color:var(--dsw-alias-label-primary,inherit)}}
+.dswb-rt-toggle svg{width:11px;height:11px;display:block;flex:none;transition:transform .14s ease}
+.dswb-rt-toggle[aria-expanded="true"] svg{transform:rotate(180deg)}
+
+.dswb-rt-trail{display:flex;align-items:center;flex-wrap:wrap;gap:4px 5px;margin-top:4px;padding-left:calc(20px + var(--dsh-content-font-delta,0px));font-size:calc(var(--dsh-content-font-size,14px) - 3px);line-height:1.35;color:var(--dsw-alias-label-tertiary,#81858c);font-variant-numeric:tabular-nums}
+.dswb-rt-prev{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:5px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1));color:var(--dsw-alias-label-tertiary,#81858c);font-size:calc(var(--dsh-content-font-size,14px) - 3.5px);line-height:1;white-space:nowrap}
+.dswb-rt-prev svg{width:10px;height:10px;display:block;flex:none}
+.dswb-rt-node{display:inline-flex;align-items:center;gap:3.5px;line-height:1.25;white-space:nowrap;color:var(--dsw-alias-label-tertiary,#81858c)}
+.dswb-rt-node svg{width:10px;height:10px;display:block;flex:none}
+.dswb-rt-node[data-active="1"]{font-weight:600}
+.dswb-rt-node[data-active="1"][data-tone="ttft"]{color:var(--dsw-alias-state-business-primary,#4176e6)}
+.dswb-rt-node[data-active="1"][data-tone="reason"]{color:var(--dsw-static-violet-600,#7c3aed)}
+.dswb-rt-node[data-active="1"][data-tone="tool"]{color:var(--dsw-alias-state-warn-label,#c97814)}
+.dswb-rt-node[data-active="1"][data-tone="gen"]{color:var(--dsw-alias-state-success-primary,#169049)}
+.dswb-rt-node[data-active="1"][data-tone="retry"]{color:var(--dsw-alias-state-error-primary,#d92d20)}
+body[data-ds-dark-theme] .dswb-rt-node[data-active="1"][data-tone="reason"]{color:var(--dsw-static-violet-400,#b69cff)}
+body[data-ds-dark-theme] .dswb-rt-node[data-active="1"][data-tone="tool"]{color:var(--dsw-alias-state-warn-secondary,#f7ad31)}
+body[data-ds-dark-theme] .dswb-rt-node[data-active="1"][data-tone="gen"]{color:var(--dsw-alias-state-success-secondary,#4ed17e)}
+.dswb-rt-sep{display:inline-flex;align-items:center;color:var(--dsw-alias-label-tertiary,#81858c);opacity:.5;flex:none}
+.dswb-rt-sep svg{width:10px;height:10px;display:block}
+.dswb-rt-ndot{width:5px;height:5px;border-radius:999px;background:currentColor;display:block;flex:none}
+
+.dswb-rt-card{margin-top:7px;margin-left:calc(20px + var(--dsh-content-font-delta,0px));border-radius:10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2,rgba(128,128,128,.2));background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.06));padding:9px 11px;font-size:calc(var(--dsh-content-font-size,14px) - 2.5px);line-height:1.4;color:var(--dsw-alias-label-primary,inherit);font-variant-numeric:tabular-nums;box-sizing:border-box}
+.dswb-rt-card-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;margin-bottom:7px;padding-bottom:6px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1,rgba(128,128,128,.12))}
+.dswb-rt-card-title{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.dswb-rt-card-title strong{font-size:calc(var(--dsh-content-font-size,14px) - 2.5px);font-weight:600;color:var(--dsw-alias-label-primary,inherit);white-space:nowrap}
+.dswb-rt-card-summary{font-size:calc(var(--dsh-content-font-size,14px) - 3px);color:var(--dsw-alias-label-tertiary,#81858c);white-space:nowrap}
+.dswb-rt-card-list{display:flex;flex-direction:column;max-height:210px;overflow-y:auto;overscroll-behavior:contain}
+
+.dswb-rt-step{display:grid;grid-template-columns:46px minmax(0,1fr) auto;align-items:center;gap:6px 8px;padding:4px 0}
+.dswb-rt-step + .dswb-rt-step{border-top:1px dashed var(--dsw-alias-border-l1,rgba(128,128,128,.14))}
+.dswb-rt-step-no{font-size:calc(var(--dsh-content-font-size,14px) - 3px);font-weight:600;color:var(--dsw-alias-label-secondary,#61666b);line-height:1.2;white-space:nowrap}
+.dswb-rt-step-no[data-live="1"]{color:var(--dsw-alias-state-business-primary,#4176e6)}
+.dswb-rt-step-chips{display:flex;align-items:center;flex-wrap:wrap;gap:4px 5px;min-width:0}
+.dswb-rt-step-dur{font-size:calc(var(--dsh-content-font-size,14px) - 3px);color:var(--dsw-alias-label-tertiary,#81858c);line-height:1.2;white-space:nowrap;text-align:right}
+.dswb-rt-step-dur[data-live="1"]{color:var(--dsw-alias-state-business-primary,#4176e6);font-weight:500}
+
+.dswb-rt-chip{--ch-fg:var(--dsw-alias-state-business-primary,#4176e6);display:inline-flex;align-items:center;gap:3.5px;height:19px;padding:0 6px;border-radius:5px;background:color-mix(in srgb,var(--ch-fg) 11%,transparent);color:var(--ch-fg);font-size:calc(var(--dsh-content-font-size,14px) - 3.5px);font-weight:500;line-height:1;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.dswb-rt-chip[data-tone="ttft"]{--ch-fg:var(--dsw-alias-state-business-primary,#4176e6)}
+.dswb-rt-chip[data-tone="reason"]{--ch-fg:var(--dsw-static-violet-600,#7c3aed)}
+.dswb-rt-chip[data-tone="tool"]{--ch-fg:var(--dsw-alias-state-warn-label,#c97814)}
+.dswb-rt-chip[data-tone="gen"]{--ch-fg:var(--dsw-alias-state-success-primary,#169049)}
+.dswb-rt-chip[data-tone="retry"]{--ch-fg:var(--dsw-alias-state-error-primary,#d92d20)}
+body[data-ds-dark-theme] .dswb-rt-chip{background:color-mix(in srgb,var(--ch-fg) 15%,transparent)}
+body[data-ds-dark-theme] .dswb-rt-chip[data-tone="reason"]{--ch-fg:var(--dsw-static-violet-400,#b69cff)}
+body[data-ds-dark-theme] .dswb-rt-chip[data-tone="tool"]{--ch-fg:var(--dsw-alias-state-warn-secondary,#f7ad31)}
+body[data-ds-dark-theme] .dswb-rt-chip[data-tone="gen"]{--ch-fg:var(--dsw-alias-state-success-secondary,#4ed17e)}
+
+.dswb-rt-seg{display:inline-flex;align-items:center;padding:2px;gap:2px;border-radius:6px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.08));box-shadow:inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l2,rgba(128,128,128,.18));flex:none}
+.dswb-rt-seg-btn{box-sizing:border-box;appearance:none;border:none;margin:0;height:18px;padding:0 6px;border-radius:4px;background:transparent;color:var(--dsw-alias-label-tertiary,#81858c);font-family:inherit;font-size:10.5px;font-weight:500;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;transition:background-color .12s ease,color .12s ease}
+@media (hover:hover){.dswb-rt-seg-btn:hover:not([aria-pressed="true"]){color:var(--dsw-alias-label-primary,inherit);background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.1))}}
+.dswb-rt-seg-btn[aria-pressed="true"]{background:var(--dsw-alias-bg-layer-3,rgba(128,128,128,.2));color:var(--dsw-alias-label-primary,inherit);font-weight:600}
+
+.dswb-rt-popover{position:fixed;z-index:9500;width:min(440px,calc(100vw - 24px));border-radius:12px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3,rgba(128,128,128,.24));background:var(--dsw-alias-bg-layer-1,#ffffff);box-shadow:var(--dsw-elevation-panel,0 12px 32px rgba(0,0,0,.18));padding:10px 12px;font-family:inherit;font-size:12px;line-height:1.4;color:var(--dsw-alias-label-primary,inherit);font-variant-numeric:tabular-nums;box-sizing:border-box;user-select:none}
+body[data-ds-dark-theme] .dswb-rt-popover{background:var(--dsw-alias-bg-layer-2,#252629);box-shadow:0 14px 36px rgba(0,0,0,.48)}
+.dswb-rt-pop-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;padding-top:6px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1,rgba(128,128,128,.12));font-size:11px;color:var(--dsw-alias-label-tertiary,#81858c)}
+
+.dswb-rt-set-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 0;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2,rgba(128,128,128,.18))}
+.dswb-rt-set-text{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:4px;padding-right:16px}
+.dswb-rt-set-title{font-size:14px;font-weight:400;line-height:22px;color:var(--dsw-alias-label-primary,inherit)}
+.dswb-rt-set-desc{font-size:12px;font-weight:400;line-height:18px;color:var(--dsw-alias-label-tertiary,#81858c)}
+.dswb-rt-set-seg{display:inline-flex;align-items:center;padding:3px;gap:2px;border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1));box-shadow:inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l2,rgba(128,128,128,.18));flex:none}
+.dswb-rt-set-btn{box-sizing:border-box;appearance:none;border:none;margin:0;height:28px;padding:0 10px;border-radius:var(--dsw-radius-sm,7px);background:transparent;color:var(--dsw-alias-label-secondary,#61666b);font-family:inherit;font-size:12.5px;font-weight:500;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;transition:background-color .14s ease,color .14s ease}
+@media (hover:hover){.dswb-rt-set-btn:hover:not([aria-checked="true"]){background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-primary,inherit)}}
+.dswb-rt-set-btn[aria-checked="true"]{background:var(--dsw-alias-bg-layer-1,#ffffff);color:var(--dsw-alias-label-primary,inherit);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+body[data-ds-dark-theme] .dswb-rt-set-btn[aria-checked="true"]{background:var(--dsw-alias-bg-layer-3,#353638)}
+
+@container (max-width:440px){.dswb-rt-meta{display:none}.dswb-rt-trail{padding-left:0}.dswb-rt-card{margin-left:0}}
+@media (max-width:520px){.dswb-rt-meta{display:none}}
+@media (prefers-reduced-motion:reduce){.dswb-rt-dot{animation:none;will-change:auto}.dswb-rt-pill--btn,.dswb-rt-toggle,.dswb-rt-toggle svg,.dswb-rt-seg-btn,.dswb-rt-set-btn{transition:none}}
+`;
+function CheckIcon4() {
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("svg", { viewBox: "0 0 12 12", fill: "none", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("path", { d: "M2.5 6.3 4.8 8.6 9.5 3.6", stroke: "currentColor", strokeWidth: "1.5", strokeLinecap: "round", strokeLinejoin: "round" }) });
+}
+function ChevronRightIcon3() {
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("svg", { viewBox: "0 0 12 12", fill: "none", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("path", { d: "M4.5 2.75 7.75 6 4.5 9.25", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) });
+}
+function ChevronDownIcon2() {
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("svg", { viewBox: "0 0 12 12", fill: "none", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("path", { d: "M2.75 4.5 6 7.75 9.25 4.5", stroke: "currentColor", strokeWidth: "1.45", strokeLinecap: "round", strokeLinejoin: "round" }) });
+}
+function findConversationScope2(anchorEl, sessionId) {
+  if (anchorEl && typeof anchorEl.closest === "function") {
+    const direct = anchorEl.closest("[data-conversation-content]") || anchorEl.closest("[data-conversation-scroll]") || anchorEl.closest('[data-slot="main.conversation"]');
+    if (direct) return direct;
+    let cur = anchorEl.parentElement;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.querySelector('[data-chat-flow],[data-slot="conversation.chat.flow"],[data-chat-running]')) {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+  }
+  if (sessionId && typeof document !== "undefined") {
+    const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(String(sessionId)) : String(sessionId).replace(/["\\]/g, "\\$&");
+    const byAttr = document.querySelector(`[data-conversation-session="${escaped}"]`);
+    if (byAttr) return byAttr;
+  }
+  return null;
+}
+function findRunningContentRow(runningEl) {
+  if (!runningEl) return null;
+  for (let i = runningEl.children.length - 1; i >= 0; i -= 1) {
+    const child = runningEl.children[i];
+    if (!child || child.tagName !== "SPAN") continue;
+    if (child.getAttribute("role") === "status") continue;
+    if (child.hasAttribute(ATTR_INLINE) || child.hasAttribute(ATTR_BELOW)) continue;
+    if (child.children.length > 0 || child.textContent && child.textContent.trim()) {
+      return child;
+    }
+  }
+  return null;
+}
+function findDirectChild2(parent, attrName) {
+  if (!parent) return null;
+  for (let i = 0; i < parent.children.length; i += 1) {
+    const child = parent.children[i];
+    if (child && child.hasAttribute && child.hasAttribute(attrName)) return child;
+  }
+  return null;
+}
+function isNodeConnected(el) {
+  if (!el) return false;
+  if (typeof el.isConnected === "boolean") return el.isConnected;
+  return Boolean(el.parentElement);
+}
+function attachMountNodes(runningEl, mode) {
+  if (!isNodeConnected(runningEl)) return null;
+  const rowEl = findRunningContentRow(runningEl);
+  if (!rowEl) return null;
+  if (runningEl.getAttribute(ATTR_ROOT) !== "1") runningEl.setAttribute(ATTR_ROOT, "1");
+  if (runningEl.getAttribute(ATTR_MODE) !== mode) runningEl.setAttribute(ATTR_MODE, mode);
+  if (rowEl.getAttribute(ATTR_ROW) !== "1") rowEl.setAttribute(ATTR_ROW, "1");
+  let inlineEl = findDirectChild2(rowEl, ATTR_INLINE);
+  if (!inlineEl) {
+    inlineEl = document.createElement("span");
+    inlineEl.setAttribute(ATTR_INLINE, "");
+    rowEl.appendChild(inlineEl);
+  }
+  let belowEl = findDirectChild2(runningEl, ATTR_BELOW);
+  if (!belowEl) {
+    belowEl = document.createElement("div");
+    belowEl.setAttribute(ATTR_BELOW, "");
+    runningEl.appendChild(belowEl);
+  }
+  return { runningEl, rowEl, inlineEl, belowEl };
+}
+function detachMountNodes(mounts) {
+  if (!mounts) return;
+  try {
+    mounts.inlineEl?.remove();
+  } catch {
+  }
+  try {
+    mounts.belowEl?.remove();
+  } catch {
+  }
+  try {
+    mounts.rowEl?.removeAttribute(ATTR_ROW);
+  } catch {
+  }
+  try {
+    mounts.runningEl?.removeAttribute(ATTR_ROOT);
+    mounts.runningEl?.removeAttribute(ATTR_MODE);
+  } catch {
+  }
+}
+function cleanupAllDomArtifacts(scope = document) {
+  if (!scope || typeof scope.querySelectorAll !== "function") return;
+  for (const el of scope.querySelectorAll(`[${ATTR_INLINE}],[${ATTR_BELOW}]`)) {
+    try {
+      el.remove();
+    } catch {
+    }
+  }
+  for (const el of scope.querySelectorAll(`[${ATTR_ROW}]`)) {
+    try {
+      el.removeAttribute(ATTR_ROW);
+    } catch {
+    }
+  }
+  for (const el of scope.querySelectorAll(`[${ATTR_ROOT}]`)) {
+    try {
+      el.removeAttribute(ATTR_ROOT);
+      el.removeAttribute(ATTR_MODE);
+    } catch {
+    }
+  }
+}
+function ModeQuickSwitch({ mode, onChange }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-seg", role: "group", "aria-label": "\u8BF7\u6C42\u8F68\u8FF9\u5C55\u793A\u98CE\u683C", children: [TRACE_MODES.BAR, TRACE_MODES.INLINE].map((id) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+    "button",
+    {
+      type: "button",
+      className: "dswb-rt-seg-btn",
+      "aria-pressed": mode === id,
+      onClick: (ev) => {
+        ev.stopPropagation();
+        onChange(id);
+      },
+      children: MODE_LABELS[id]
+    },
+    id
+  )) });
+}
+function StepChips({ step, view }) {
+  const chips = [];
+  if (step.retryMs > 0 || step.isLive && view.phase === TRACE_PHASE.RETRYING) {
+    const label = step.isLive && view.phase === TRACE_PHASE.RETRYING ? `\u91CD\u8BD5 ${view.countdownSec !== null ? `${view.countdownSec}s` : formatPhaseDuration(step.retryMs)}` : `\u91CD\u8BD5 ${formatPhaseDuration(step.retryMs)}`;
+    chips.push({ key: "retry", tone: "retry", text: label, live: step.isLive && view.phase === TRACE_PHASE.RETRYING });
+  }
+  if (step.ttftMs !== null) {
+    chips.push({
+      key: "ttft",
+      tone: "ttft",
+      text: `\u9996\u5B57 ${formatPhaseDuration(step.ttftMs)}`,
+      live: step.isLive && !step.ttftDone && view.phase === TRACE_PHASE.TTFT
+    });
+  }
+  if (step.reasoningMs > 0 || step.isLive && view.phase === TRACE_PHASE.REASONING) {
+    chips.push({
+      key: "reason",
+      tone: "reason",
+      text: `\u601D\u8003 ${formatPhaseDuration(step.reasoningMs)}`,
+      live: step.isLive && view.phase === TRACE_PHASE.REASONING
+    });
+  }
+  if (step.preparingToolMs > 0 && step.isLive && view.phase === TRACE_PHASE.PREPARING_TOOL) {
+    chips.push({
+      key: "prep-tool",
+      tone: "tool",
+      text: `\u6784\u5EFA ${view.detail || "\u5DE5\u5177"} ${formatPhaseDuration(step.preparingToolMs)}`,
+      live: true
+    });
+  }
+  if (step.tools.length > 0) {
+    const runningTools = step.tools.filter((t) => !t.done);
+    const doneTools = step.tools.filter((t) => t.done);
+    if (doneTools.length > 0) {
+      const byName = /* @__PURE__ */ new Map();
+      for (const t of doneTools) {
+        const cur = byName.get(t.name) || { count: 0, maxMs: 0 };
+        cur.count += 1;
+        if (t.durationMs > cur.maxMs) cur.maxMs = t.durationMs;
+        byName.set(t.name, cur);
+      }
+      const parts = [];
+      for (const [name, info] of byName) {
+        parts.push(info.count > 1 ? `${name} \xD7${info.count}` : name);
+      }
+      const summary = parts.length > 2 ? `${parts.slice(0, 2).join(" \xB7 ")} \u7B49${doneTools.length}\u9879` : parts.join(" \xB7 ");
+      chips.push({
+        key: "tools-done",
+        tone: "tool",
+        text: `${summary} ${formatPhaseDuration(step.toolMs)}`,
+        live: false
+      });
+    }
+    for (const rt of runningTools.slice(-2)) {
+      chips.push({
+        key: `tool-${rt.callId}`,
+        tone: "tool",
+        text: `${rt.name} ${formatPhaseDuration(rt.durationMs)}`,
+        live: true
+      });
+    }
+  } else if (step.isLive && (view.phase === TRACE_PHASE.WAITING_APPROVAL || view.phase === TRACE_PHASE.WAITING_USER)) {
+    chips.push({
+      key: "wait-user",
+      tone: "tool",
+      text: view.label,
+      live: true
+    });
+  }
+  if (step.generatingMs > 0 || step.isLive && view.phase === TRACE_PHASE.GENERATING) {
+    chips.push({
+      key: "gen",
+      tone: "gen",
+      text: step.isLive && view.phase === TRACE_PHASE.GENERATING ? `\u751F\u6210\u8F93\u51FA\u4E2D ${formatPhaseDuration(step.generatingMs)}` : `\u8F93\u51FA ${formatPhaseDuration(step.generatingMs)}`,
+      live: step.isLive && view.phase === TRACE_PHASE.GENERATING
+    });
+  }
+  if (chips.length === 0) {
+    chips.push({
+      key: "init",
+      tone: view.tone,
+      text: step.isLive ? view.label : "\u5DF2\u5B8C\u6210",
+      live: step.isLive
+    });
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "dswb-rt-step-chips", children: chips.map((ch) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "dswb-rt-chip", "data-tone": ch.tone, children: [
+    ch.live && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-ndot", "aria-hidden": "true" }),
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: ch.text })
+  ] }, ch.key)) });
+}
+function StepBreakdownList({ view }) {
+  if (!view.steps.length) {
+    return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dswb-rt-step", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-step-no", "data-live": "1", children: "\u7B2C 1 \u6B65" }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "dswb-rt-step-chips", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "dswb-rt-chip", "data-tone": view.tone, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-ndot", "aria-hidden": "true" }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { children: [
+          view.label,
+          view.phaseElapsedText ? ` ${view.phaseElapsedText}` : ""
+        ] })
+      ] }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-step-dur", "data-live": "1", children: "\u8FDB\u884C\u4E2D" })
+    ] });
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "dswb-rt-card-list", children: view.steps.map((step) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dswb-rt-step", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "dswb-rt-step-no", "data-live": step.isLive ? "1" : void 0, children: [
+      "\u7B2C ",
+      step.step,
+      " \u6B65"
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(StepChips, { step, view }),
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-step-dur", "data-live": step.isLive ? "1" : void 0, children: step.isLive ? "\u8FDB\u884C\u4E2D" : formatPhaseDuration(step.totalMs) })
+  ] }, step.step)) });
+}
+function buildSummaryLine(view) {
+  const parts = [];
+  if (view.avgTtftMs !== null) parts.push(`\u5747\u9996\u5B57 ${formatPhaseDuration(view.avgTtftMs)}`);
+  if (view.totalModelMs > 0) parts.push(`\u6A21\u578B ${formatPhaseDuration(view.totalModelMs)}`);
+  if (view.totalToolMs > 0) parts.push(`\u5DE5\u5177 ${formatPhaseDuration(view.totalToolMs)}`);
+  if (view.totalRetries > 0) parts.push(`\u91CD\u8BD5 ${view.totalRetries} \u6B21`);
+  return parts.join(" \xB7 ");
+}
+function PhasePillContent({ view, paused }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: paused ? "dswb-rt-dot dswb-rt-dot--static" : "dswb-rt-dot", "aria-hidden": "true" }),
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-pill-label", children: view.label }),
+    view.detail ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-mid", "aria-hidden": "true", children: "\xB7" }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-pill-detail", children: view.detail })
+    ] }) : null,
+    view.phaseElapsedText ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-mid", "aria-hidden": "true", children: "\xB7" }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-pill-label", children: view.phaseElapsedText })
+    ] }) : null
+  ] });
+}
+function SchemeABelow({ view, expanded, mode, onModeChange }) {
+  if (expanded) {
+    const summary = buildSummaryLine(view);
+    return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dswb-rt-card", role: "region", "aria-label": "\u672C\u8F6E\u8BF7\u6C42\u8F68\u8FF9\u660E\u7EC6", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dswb-rt-card-head", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "dswb-rt-card-title", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("strong", { children: [
+            "\u672C\u8F6E\u8BF7\u6C42\u8F68\u8FF9\uFF08\u5171 ",
+            view.stepCount,
+            " \u6B65\uFF09"
+          ] }),
+          summary ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-card-summary", children: summary }) : null
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(ModeQuickSwitch, { mode, onChange: onModeChange })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(StepBreakdownList, { view })
+    ] });
+  }
+  const prev = view.previousSteps;
+  if (!prev.length && view.phase === TRACE_PHASE.TTFT && view.trail.length === 1 && view.trail[0].active) {
+    return null;
+  }
+  const collapsedPrevCount = prev.length > 2 ? prev.length - 1 : 0;
+  const visiblePrev = collapsedPrevCount > 0 ? prev.slice(-1) : prev;
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dswb-rt-trail", "aria-label": "\u5F53\u524D\u6B65\u9AA4\u8BF7\u6C42\u8F68\u8FF9", children: [
+    collapsedPrevCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "dswb-rt-prev", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { children: [
+          "\u7B2C 1\u2013",
+          collapsedPrevCount,
+          " \u6B65"
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(CheckIcon4, {})
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-sep", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(ChevronRightIcon3, {}) })
+    ] }),
+    visiblePrev.map((s) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_react23.default.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "dswb-rt-prev", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { children: [
+          "\u7B2C ",
+          s.step,
+          " \u6B65"
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(CheckIcon4, {}),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: formatPhaseDuration(s.totalMs) })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-sep", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(ChevronRightIcon3, {}) })
+    ] }, s.step)),
+    view.trail.map((item, idx) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_react23.default.Fragment, { children: [
+      idx > 0 && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-sep", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(ChevronRightIcon3, {}) }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
+        "span",
+        {
+          className: "dswb-rt-node",
+          "data-active": item.active ? "1" : void 0,
+          "data-tone": item.kind,
+          children: [
+            item.active ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-ndot", "aria-hidden": "true" }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(CheckIcon4, {}),
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: item.text })
+          ]
+        }
+      )
+    ] }, `${item.kind}-${idx}`))
+  ] });
+}
+function SchemeBPopover({ anchorEl, view, mode, onModeChange, onMouseEnter, onMouseLeave, onClose }) {
+  const popRef = (0, import_react23.useRef)(null);
+  const [pos, setPos] = (0, import_react23.useState)(null);
+  (0, import_react23.useLayoutEffect)(() => {
+    if (!anchorEl || !anchorEl.isConnected || typeof window === "undefined") return;
+    const pane = anchorEl.closest("[data-conversation-session], [data-sidechat]");
+    const composer = pane?.querySelector("[data-composer-card]");
+    const flow = anchorEl.closest("[data-chat-flow]") ?? pane?.querySelector("[data-chat-flow]");
+    const update = () => {
+      const rect = anchorEl.getBoundingClientRect();
+      const bounds = pane?.getBoundingClientRect();
+      const minX = Math.max(12, (bounds?.left ?? 0) + 12);
+      const maxX = Math.min(window.innerWidth, bounds?.right ?? window.innerWidth) - 12;
+      const popWidth = Math.min(440, Math.max(240, maxX - minX), window.innerWidth - 24);
+      const left = Math.min(window.innerWidth - popWidth - 12, Math.max(minX, Math.min(rect.left, maxX - popWidth)));
+      const ceiling = Math.max(12, (bounds?.top ?? 0) + 8);
+      const floor = Math.min(window.innerHeight, composer?.getBoundingClientRect().top ?? window.innerHeight) - 12;
+      const above = rect.top - ceiling - 8;
+      const below = floor - rect.bottom - 8;
+      const naturalHeight = (popRef.current?.scrollHeight || 154) + 2;
+      const placeBelow = below >= naturalHeight || below >= above;
+      const maxHeight = Math.max(80, placeBelow ? below : above);
+      const top = placeBelow ? rect.bottom + 8 : Math.max(ceiling, rect.top - Math.min(naturalHeight, maxHeight) - 8);
+      setPos({ left, top, width: popWidth, maxHeight });
+    };
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+    for (const el of [popRef.current, pane, composer, flow, anchorEl]) if (el) observer?.observe(el);
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [anchorEl, view.stepCount, view.phase]);
+  (0, import_react23.useEffect)(() => {
+    if (typeof document === "undefined") return void 0;
+    const onKey = (ev) => {
+      if (ev.key !== "Escape") return;
+      ev.stopPropagation();
+      if (popRef.current?.contains(document.activeElement)) anchorEl?.focus({ preventScroll: true });
+      onClose();
+    };
+    const onPointerDown = (ev) => {
+      if (popRef.current?.contains(ev.target) || anchorEl?.contains(ev.target)) return;
+      onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [anchorEl, onClose]);
+  if (typeof document === "undefined" || !document.body) return null;
+  const summary = buildSummaryLine(view);
+  return (0, import_react_dom10.createPortal)(
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
+      "div",
+      {
+        ref: popRef,
+        className: "dswb-rt-popover",
+        role: "dialog",
+        "aria-label": "\u5F53\u524D\u8F6E\u8BF7\u6C42\u8F68\u8FF9",
+        style: pos ? { left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px`, maxHeight: pos.maxHeight, overflowY: "auto" } : { visibility: "hidden", left: 0, top: 0 },
+        onMouseEnter,
+        onMouseLeave,
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dswb-rt-card-head", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "dswb-rt-card-title", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("strong", { children: "\u5F53\u524D\u8F6E\u8BF7\u6C42\u8F68\u8FF9" }),
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "dswb-rt-card-summary", children: [
+                "\u7B2C ",
+                view.stepNumber,
+                " \u6B65"
+              ] })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(ModeQuickSwitch, { mode, onChange: onModeChange })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(StepBreakdownList, { view }),
+          summary ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dswb-rt-pop-foot", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: summary }),
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { children: [
+              "\u5171 ",
+              view.stepCount,
+              " \u6B65"
+            ] })
+          ] }) : null
+        ]
+      }
+    ),
+    document.body
+  );
+}
+function RequestTraceController({ ctx, sessionId, useSession }) {
+  const [mode, setMode] = useRequestTraceMode();
+  const running = typeof useSession === "function" ? Boolean(useSession((s) => s?.running)) : false;
+  const active = running && mode !== TRACE_MODES.OFF;
+  const anchorRef = (0, import_react23.useRef)(null);
+  const trackerRef = (0, import_react23.useRef)(null);
+  if (!trackerRef.current) trackerRef.current = new RequestTraceTracker();
+  const fallbackStartRef = (0, import_react23.useRef)(null);
+  const mountsRef = (0, import_react23.useRef)(null);
+  const pillBtnRef = (0, import_react23.useRef)(null);
+  const hoverTimerRef = (0, import_react23.useRef)(null);
+  const [mounts, setMounts] = (0, import_react23.useState)(null);
+  const [holding, setHolding] = (0, import_react23.useState)(false);
+  const [clockNow, setClockNow] = (0, import_react23.useState)(() => Date.now());
+  const [, setTraceRev] = (0, import_react23.useState)(0);
+  const [expanded, setExpanded] = (0, import_react23.useState)(false);
+  const [popoverPinned, setPopoverPinned] = (0, import_react23.useState)(false);
+  const [popoverHover, setPopoverHover] = (0, import_react23.useState)(false);
+  (0, import_react23.useEffect)(() => {
+    if (active) {
+      fallbackStartRef.current = Date.now();
+    } else {
+      fallbackStartRef.current = null;
+      setExpanded(false);
+      setPopoverPinned(false);
+      setPopoverHover(false);
+      trackerRef.current.reset();
+      trackerRef.current.lastRevision = -1;
+    }
+  }, [active, sessionId]);
+  (0, import_react23.useEffect)(() => {
+    if (!active || !sessionId) return void 0;
+    const sessions = ctx?.get?.("sessions") ?? ctx?.sessions;
+    const binding = sessions?.binding?.(sessionId);
+    const eventSource = binding?.eventSource;
+    if (!eventSource || typeof eventSource.getSnapshot !== "function") return void 0;
+    const tracker = trackerRef.current;
+    const syncWindow = () => {
+      const win = eventSource.getSnapshot();
+      if (tracker.acceptWindow(win)) {
+        setClockNow(Date.now());
+        setTraceRev((v) => v + 1);
+      }
+    };
+    syncWindow();
+    const unsubscribe = typeof eventSource.subscribe === "function" ? eventSource.subscribe(syncWindow) : void 0;
+    return () => {
+      try {
+        unsubscribe?.();
+      } catch {
+      }
+    };
+  }, [active, ctx, sessionId]);
+  const modeRef = (0, import_react23.useRef)(mode);
+  modeRef.current = mode;
+  (0, import_react23.useEffect)(() => {
+    const runningEl = mountsRef.current?.runningEl;
+    if (isNodeConnected(runningEl) && runningEl.getAttribute(ATTR_MODE) !== mode) {
+      runningEl.setAttribute(ATTR_MODE, mode);
+    }
+  }, [mode]);
+  (0, import_react23.useEffect)(() => {
+    if (!active || typeof document === "undefined") {
+      detachMountNodes(mountsRef.current);
+      mountsRef.current = null;
+      setMounts(null);
+      setHolding(false);
+      return void 0;
+    }
+    let disposed = false;
+    let flowObserver = null;
+    let runningObserver = null;
+    let pollRaf = 0;
+    let pollAttempts = 0;
+    const clearRunningObserver = () => {
+      if (runningObserver) {
+        runningObserver.disconnect();
+        runningObserver = null;
+      }
+    };
+    const syncMount = () => {
+      if (disposed) return false;
+      const scope = findConversationScope2(anchorRef.current, sessionId);
+      if (!scope) return false;
+      const runningEl = scope.querySelector("[data-chat-running]");
+      if (!runningEl) {
+        if (mountsRef.current) {
+          detachMountNodes(mountsRef.current);
+          mountsRef.current = null;
+          setMounts(null);
+        }
+        clearRunningObserver();
+        const flowEl = scope.querySelector('[data-slot="conversation.chat.flow"]') || scope.querySelector("[data-chat-flow]");
+        if (flowEl && !flowObserver && typeof MutationObserver === "function") {
+          flowObserver = new MutationObserver(() => {
+            syncMount();
+          });
+          flowObserver.observe(flowEl, { childList: true, subtree: false });
+        }
+        return false;
+      }
+      const isHolding = runningEl.hasAttribute("data-holding");
+      setHolding(isHolding);
+      if (mountsRef.current && mountsRef.current.runningEl === runningEl && isNodeConnected(mountsRef.current.inlineEl)) {
+        if (runningEl.getAttribute(ATTR_MODE) !== modeRef.current) runningEl.setAttribute(ATTR_MODE, modeRef.current);
+        return true;
+      }
+      detachMountNodes(mountsRef.current);
+      const next = attachMountNodes(runningEl, modeRef.current);
+      mountsRef.current = next;
+      setMounts(next);
+      clearRunningObserver();
+      if (typeof MutationObserver === "function") {
+        runningObserver = new MutationObserver(() => {
+          if (!isNodeConnected(runningEl)) {
+            syncMount();
+            return;
+          }
+          setHolding(runningEl.hasAttribute("data-holding"));
+        });
+        runningObserver.observe(runningEl, { attributes: true, attributeFilter: ["data-holding"] });
+        const parent = runningEl.parentElement;
+        if (parent && !flowObserver) {
+          flowObserver = new MutationObserver(() => {
+            if (!isNodeConnected(runningEl) || !isNodeConnected(mountsRef.current?.inlineEl)) syncMount();
+          });
+          flowObserver.observe(parent, { childList: true, subtree: false });
+        }
+      }
+      return Boolean(next);
+    };
+    const tryAttach = () => {
+      if (disposed) return;
+      if (syncMount()) return;
+      pollAttempts += 1;
+      if (pollAttempts <= 20 && typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        pollRaf = window.requestAnimationFrame(tryAttach);
+      }
+    };
+    tryAttach();
+    return () => {
+      disposed = true;
+      if (pollRaf && typeof window !== "undefined") window.cancelAnimationFrame(pollRaf);
+      flowObserver?.disconnect();
+      clearRunningObserver();
+      detachMountNodes(mountsRef.current);
+      mountsRef.current = null;
+      setMounts(null);
+    };
+  }, [active, sessionId]);
+  const view = active && !holding ? trackerRef.current.buildView(clockNow, { running, fallbackStartAt: fallbackStartRef.current }) : null;
+  const fastTick = Boolean(view && (view.phaseElapsedMs < 1e4 || view.countdownSec !== null));
+  (0, import_react23.useEffect)(() => {
+    if (!active || holding || typeof document === "undefined") return void 0;
+    let timer = null;
+    const intervalMs = fastTick ? 250 : 1e3;
+    const start = () => {
+      if (timer || document.hidden) return;
+      setClockNow(Date.now());
+      timer = setInterval(() => {
+        if (!document.hidden) setClockNow(Date.now());
+      }, intervalMs);
+    };
+    const stop = () => {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const onVis = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    start();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [active, holding, fastTick]);
+  (0, import_react23.useEffect)(() => () => {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+  }, []);
+  const openHover = (0, import_react23.useCallback)(() => {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = setTimeout(() => setPopoverHover(true), 120);
+  }, []);
+  const closeHover = (0, import_react23.useCallback)(() => {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = setTimeout(() => setPopoverHover(false), 160);
+  }, []);
+  const closePopover = (0, import_react23.useCallback)(() => {
+    clearTimeout(hoverTimerRef.current);
+    setPopoverPinned(false);
+    setPopoverHover(false);
+  }, []);
+  const handleModeChange = (0, import_react23.useCallback)((nextMode) => {
+    setMode(nextMode);
+    if (nextMode === TRACE_MODES.INLINE) setExpanded(false);
+    else closePopover();
+  }, [setMode, closePopover]);
+  const popoverOpen = mode === TRACE_MODES.INLINE && (popoverPinned || popoverHover);
+  const canPortal = typeof import_react_dom10.createPortal === "function";
+  const inlineMeta = (0, import_react23.useMemo)(() => {
+    if (!view || mode !== TRACE_MODES.INLINE) return "";
+    const parts = [`\u7B2C ${view.stepNumber} \u6B65`];
+    if (view.phase === TRACE_PHASE.RETRYING && view.meta?.reason) {
+      parts.push(view.meta.reason);
+    } else if (view.phase === TRACE_PHASE.TOOL_RUNNING && view.meta?.totalCount > 1) {
+      parts.push(`${view.meta.doneCount}/${view.meta.totalCount}`);
+    } else if (view.lastSettledTtftMs !== null && view.phase !== TRACE_PHASE.TTFT) {
+      parts.push(`\u9996\u5B57 ${formatPhaseDuration(view.lastSettledTtftMs)}`);
+    }
+    return parts.join(" \xB7 ");
+  }, [view, mode]);
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { ref: anchorRef, hidden: true, "aria-hidden": "true", "data-dswb-rt-anchor": sessionId }),
+    canPortal && mounts && view && mode === TRACE_MODES.BAR && (0, import_react_dom10.createPortal)(
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-pill", "data-tone": view.tone, children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(PhasePillContent, { view, paused: false }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
+          "button",
+          {
+            type: "button",
+            className: "dswb-rt-toggle",
+            "aria-expanded": expanded,
+            "aria-label": expanded ? "\u6536\u8D77\u8BF7\u6C42\u8F68\u8FF9\u660E\u7EC6" : "\u5C55\u5F00\u8BF7\u6C42\u8F68\u8FF9\u660E\u7EC6",
+            onClick: () => setExpanded((v) => !v),
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { children: [
+                "\u7B2C ",
+                view.stepNumber,
+                " \u6B65"
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(ChevronDownIcon2, {})
+            ]
+          }
+        )
+      ] }),
+      mounts.inlineEl
+    ),
+    canPortal && mounts && view && mode === TRACE_MODES.BAR && (0, import_react_dom10.createPortal)(
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+        SchemeABelow,
+        {
+          view,
+          expanded,
+          mode,
+          onModeChange: handleModeChange
+        }
+      ),
+      mounts.belowEl
+    ),
+    canPortal && mounts && view && mode === TRACE_MODES.INLINE && (0, import_react_dom10.createPortal)(
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-vsep", "aria-hidden": "true" }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+          "button",
+          {
+            ref: pillBtnRef,
+            type: "button",
+            className: "dswb-rt-pill dswb-rt-pill--btn",
+            "data-tone": view.tone,
+            "aria-haspopup": "dialog",
+            "aria-expanded": popoverOpen,
+            title: "\u60AC\u505C\u6216\u70B9\u51FB\u67E5\u770B\u672C\u8F6E\u8BF7\u6C42\u8F68\u8FF9",
+            onMouseEnter: openHover,
+            onMouseLeave: closeHover,
+            onClick: () => setPopoverPinned((v) => !v),
+            children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(PhasePillContent, { view, paused: false })
+          }
+        ),
+        inlineMeta ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dswb-rt-meta", children: inlineMeta }) : null,
+        popoverOpen && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+          SchemeBPopover,
+          {
+            anchorEl: pillBtnRef.current,
+            view,
+            mode,
+            onModeChange: handleModeChange,
+            onMouseEnter: () => {
+              if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+              setPopoverHover(true);
+            },
+            onMouseLeave: closeHover,
+            onClose: closePopover
+          }
+        )
+      ] }),
+      mounts.inlineEl
+    )
+  ] });
+}
+function RequestTraceSettingsRow() {
+  const [mode, setMode] = useRequestTraceMode();
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dswb-rt-set-row", "data-dswb-rt-settings": "", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dswb-rt-set-text", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "dswb-rt-set-title", children: "\u8BF7\u6C42\u8F68\u8FF9\u72B6\u6001" }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "dswb-rt-set-desc", children: "\u5728\u300C\u6DF1\u5EA6\u6C42\u7D22\u4E2D\u300D\u5B9E\u65F6\u5C55\u793A\u9996\u5B57\u5EF6\u8FDF\u3001\u601D\u8003\u3001\u5DE5\u5177\u8FD4\u56DE\u4E0E\u751F\u6210\u8F93\u51FA\u7B49\u9636\u6BB5\u8F68\u8FF9\uFF08\u4E3B\u4F1A\u8BDD\u4E0E\u4FA7\u804A\u901A\u7528\uFF09" })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "dswb-rt-set-seg", role: "radiogroup", "aria-label": "\u8BF7\u6C42\u8F68\u8FF9\u72B6\u6001\u5C55\u793A\u98CE\u683C", children: [
+      { id: TRACE_MODES.BAR, label: "\u53CC\u5C42\u8F68\u8FF9" },
+      { id: TRACE_MODES.INLINE, label: "\u6781\u7B80\u540C\u884C" },
+      { id: TRACE_MODES.OFF, label: "\u5173\u95ED" }
+    ].map((opt) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+      "button",
+      {
+        type: "button",
+        role: "radio",
+        className: "dswb-rt-set-btn",
+        "aria-checked": mode === opt.id,
+        onClick: () => setMode(opt.id),
+        children: opt.label
+      },
+      opt.id
+    )) })
+  ] });
+}
+var inject8 = ["slots"];
 function apply8(ctx) {
+  if (!ctx?.slots?.inject || !ctx?.slots?.register) return;
+  ctx.effect(() => {
+    if (typeof document === "undefined") return void 0;
+    let tag = document.getElementById(STYLE_ID2);
+    if (!tag) {
+      tag = document.createElement("style");
+      tag.id = STYLE_ID2;
+      tag.textContent = REQUEST_TRACE_CSS;
+      document.head.appendChild(tag);
+    }
+    return () => {
+      try {
+        document.getElementById(STYLE_ID2)?.remove();
+      } catch {
+      }
+      cleanupAllDomArtifacts(document);
+    };
+  }, "dswb: request-trace styles");
+  ctx.effect(
+    () => ctx.slots.inject(
+      DOCK_SLOT,
+      () => ctx.slots.register(
+        {
+          name: DOCK_SLOT,
+          id: "dswb-request-trace",
+          order: 98
+        },
+        (props) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(RequestTraceController, { ctx, ...props }, props.sessionId)
+      )
+    ),
+    "dswb: request-trace controller"
+  );
+  ctx.effect(
+    () => ctx.slots.inject(
+      SETTINGS_DISPLAY_SLOT,
+      () => ctx.slots.register(
+        {
+          name: SETTINGS_DISPLAY_SLOT,
+          id: "dswb-request-trace-mode",
+          order: 85
+        },
+        RequestTraceSettingsRow
+      )
+    ),
+    "dswb: request-trace settings row"
+  );
+}
+
+// src/client.js
+var search = createSearchClient(import_react24.default);
+var inject9 = [.../* @__PURE__ */ new Set([...inject3, ...search.inject, ...inject4, ...inject5, ...inject6, ...inject, ...inject2, ...inject8])];
+function apply9(ctx) {
   applyPerfClient(ctx);
   applyConversationLayout(ctx);
   apply3(ctx, search);
@@ -32291,6 +34518,7 @@ function apply8(ctx) {
   apply6(ctx);
   apply(ctx);
   apply2(ctx);
+  apply8(ctx);
   ctx.inject(inject7, apply7);
   ctx.inject(["slots", "remote", "remote.commands", "sessions"], applyCompactionClient);
 }
